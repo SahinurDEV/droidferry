@@ -14,6 +14,8 @@
 
 One download for every Mac: Apple Silicon and Intel, macOS 10.15 Catalina or newer
 
+[Website](https://sahinurdev.github.io/droidferry/)
+
 </div>
 
 ![The phone's camera folder in DroidFerry, with a sidebar of its folders](assets/screenshot.png)
