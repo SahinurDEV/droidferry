@@ -16,7 +16,7 @@ check() { if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails 
 wait_for() { for _ in $(seq 60); do "$@" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }
 owner() { ioreg -c IOUSBHostInterface -r -l -w0 | grep -A40 'MTP@0' | grep -q "UsbExclusiveOwner.*$1"; }
 # Points in the window, which is always put at 380,40 with size 640x600.
-stop_button="581 544"; dcim="466 277"; download="728 277"; empty="700 500"; copy_button="930 602"; storage="529 153"
+stop_button=${STOP_BUTTON:-"581 544"}; dcim="466 277"; download="728 277"; empty="700 500"; copy_button="930 602"; storage="529 153"
 
 echo unplugged > $w/state
 sudo $w/usb_phone $w/state $w/phone $w/received > "$out/phone.log" 2>&1 &
@@ -33,7 +33,7 @@ $w/mouse click $stop_button
 check "DroidFerry took the phone back" wait_for owner droidferry
 sleep 2; shot 4-connected
 
-# Real drags from Finder.
+# Real drags from Finder. Trip is out of the way: Finder opens folders that files are dragged over.
 osascript <<S
 tell application "Finder"
   activate
@@ -44,14 +44,14 @@ tell application "Finder"
   set toolbar visible of w to false
   set bounds of w to {10, 60, 370, 400}
   set position of item "photo.jpg" of w to {90, 90}
-  set position of item "Trip" of w to {240, 90}
+  set position of item "Trip" of w to {90, 230}
 end tell
 S
 sleep 1; shot 5-finder
 $w/mouse drag 100 180 $download "screencapture -x -C '$out/6-holding-over-download.png'"
 check "photo dragged from Finder arrived in Download" wait_for cmp $w/send/photo.jpg $w/received/Download/photo.jpg
 sleep 1; shot 7-photo-copied
-$w/mouse drag 250 180 $empty "screencapture -x -C '$out/8-holding-over-empty-space.png'"
+$w/mouse drag 100 320 $empty "screencapture -x -C '$out/8-holding-over-empty-space.png'"
 # Holding the photo over Download opened that folder, so this lands in it.
 check "folder dragged onto empty space arrived whole" wait_for diff -r $w/send/Trip $w/received/Download/Trip
 sleep 1; shot 9-folder-copied
