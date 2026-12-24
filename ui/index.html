@@ -18,7 +18,8 @@
     </ol>
     <div id="found"></div>
     <div id="problem" role="alert" hidden></div>
-    <button class="quiet" id="demo">No phone nearby? Open the demo phone</button>
+    <p id="looking" role="status"></p>
+    <button class="quiet" id="help">Phone not showing up?</button>
   </section>
 
   <main hidden>
@@ -69,6 +70,18 @@
       <h2></h2><p></p><input type="text" autocomplete="off" spellcheck="false">
       <menu><button value="no" type="button">Cancel</button><button value="yes" class="main"></button></menu>
     </form>
+  </dialog>
+  <dialog id="trouble">
+    <h2>Phone not showing up?</h2>
+    <ol>
+      <li>Unlock the phone, swipe down from the top, and tap the notification that says it is <b>charging via USB</b>. Choose <b>File transfer</b> (some phones say <b>MTP</b> or <b>Transfer files</b>).</li>
+      <li>If there is no such notification, try another cable. Many cables only charge.</li>
+      <li>If your Mac asks to <b>allow the accessory</b> to connect, choose Allow.</li>
+      <li>Quit Android File Transfer, Photos and Image Capture.</li>
+    </ol>
+    <p>Still nothing? Copy this list of what your computer sees on USB and send it with your report:</p>
+    <textarea readonly rows="6" aria-label="USB report"></textarea>
+    <menu><button id="copy-report">Copy</button><button class="main" id="close-trouble">Close</button></menu>
   </dialog>
   <dialog id="preview"><figure><img alt=""><figcaption></figcaption></figure><button>Close</button></dialog>
 

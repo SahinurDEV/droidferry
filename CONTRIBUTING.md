@@ -8,7 +8,9 @@ Bug reports, phone reports and pull requests are all welcome.
 - `src-tauri/src/lib.rs`: the commands the window can call.
 - `src-tauri/src/transfer.rs`: copying in both directions.
 - `src-tauri/src/names.rs`: makes file names from the phone safe.
-- `src-tauri/src/demo.rs`: the demo phone, a virtual MTP device.
+- `src-tauri/src/usb.rs`: spots phones that only charge, and writes the USB report.
+- `src-tauri/src/demo.rs`: the demo phone for development, a virtual MTP device.
+- `tools/usb-phone/`: a simulated phone on the real macOS USB stack, and a test that uses the app with it. It runs in GitHub Actions; do not run it on your own Mac.
 - `src-tauri/tests/`: tests that copy files over MTP to and from a virtual phone.
 
 To start with the demo phone already open, run `npm run dev -- -- -- --demo`.

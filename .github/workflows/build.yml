@@ -64,6 +64,9 @@ jobs:
           open /Applications/DroidFerry.app --args --demo && sleep 12
           pgrep -lf /Applications/DroidFerry.app
           screencapture -x shots/app.png
+          pkill -x droidferry
+      - name: Use the app with a simulated USB phone and the real mouse
+        run: bash tools/usb-phone/test.sh shots
       - uses: actions/upload-artifact@v7
         if: always()
         with:

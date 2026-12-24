@@ -23,4 +23,4 @@ body:
         - label: Thumbnails
   - type: textarea
     id: notes
-    attributes: { label: "Anything else?" }
+    attributes: { label: "Anything else?", description: "If the phone does not show up, click \"Phone not showing up?\" in the app and paste the USB report here." }

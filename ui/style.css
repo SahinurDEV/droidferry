@@ -96,6 +96,9 @@ footer { display: flex; align-items: center; gap: 8px; padding: 10px 16px; }
 #welcome { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; justify-content: safe center; gap: 14px; padding: 20px; }
 #welcome h1 { font-size: 25px; margin-top: 6px; }
 #welcome ol { margin: 0; padding-left: 20px; color: var(--soft); line-height: 1.9; font-size: 15px; }
+#looking { margin: 0; max-width: 420px; text-align: center; color: var(--soft); }
+#looking.found { padding: 13px 18px; border-radius: 8px; background: var(--land); color: var(--ink); text-align: left; }
+#looking:empty { display: none; }
 #found { display: grid; gap: 8px; }
 #found button { padding: 9px 22px; }
 #problem { max-width: 420px; padding: 11px 16px; border-radius: 8px; background: var(--land); }
@@ -121,6 +124,9 @@ dialog { border: 0; border-radius: 12px; background: var(--land); color: var(--i
 dialog::backdrop { background: #04181ab0; }
 dialog h2 { font-size: 17px; margin: 0 0 6px; }
 dialog p { margin: 0 0 14px; color: var(--soft); overflow-wrap: anywhere; }
+#trouble { max-width: 540px; }
+#trouble ol { margin: 0 0 14px; padding-left: 20px; line-height: 1.6; }
+#trouble textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--water); color: inherit; font: 12px ui-monospace, Menlo, monospace; resize: vertical; }
 dialog input { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--water); }
 menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 16px 0 0; }
 #preview { max-width: 92vw; padding: 14px; text-align: center; }

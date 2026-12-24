@@ -564,7 +564,7 @@ function problem(e, id) {
   if (e.code !== "busy") return;
   if (MAC) {
     box.append(
-      " macOS often takes phones for Photos. Quit Photos, Image Capture and Android File Transfer, or let DroidFerry stop the macOS camera service (ptpcamerad). macOS starts it again by itself.",
+      " macOS often takes phones for Photos. Quit Photos, Image Capture and Android File Transfer, or let DroidFerry stop the macOS camera service (ptpcamerad). macOS starts it again by itself. After this, DroidFerry does it for you.",
       el("br"),
       el("button", {
         textContent: "Stop it and connect",
@@ -576,27 +576,45 @@ function problem(e, id) {
 let connecting = false;
 async function connect(id, takeOver = false) {
   if (connecting) return;
+  let again = false;
   connecting = true;
   for (const b of $("#welcome").querySelectorAll("button")) b.disabled = true;
   try {
     const info = await invoke("connect", { id, takeOver });
     problem(null);
+    if (takeOver) remember("takeOver", "yes");
     show(info, id);
   } catch (e) {
     problem(e, id);
     // Unlocking the phone does not announce itself, so keep asking.
     if (e.code === "locked" || e.code === "slow") tried.delete(id);
+    // The user already allowed this once, so do not ask for every phone.
+    if (e.code === "busy" && !takeOver && recall("takeOver", "")) again = true;
   }
   for (const b of $("#welcome").querySelectorAll("button")) b.disabled = false;
   connecting = false;
+  if (again) await connect(id, true);
+}
+
+function drawLooking({ phones, charging }) {
+  $("#looking").textContent = phones.length ? ""
+    : charging.length
+      ? `${charging[0]} is plugged in, but it is only charging. On the phone, swipe down, tap the USB notification and choose File transfer. DroidFerry then opens it by itself.`
+      : "Looking for your phone… No phone on USB yet.";
+  $("#looking").classList.toggle("found", !phones.length && !!charging.length);
 }
 
 const tried = new Set(); // phones that were already connected to by themselves
 let misses = 0;
 async function lookForPhones() {
   if (!connecting && !copying) {
-    const found = await invoke("find_phones").catch(() => null);
-    if (found) {
+    const answer = await invoke("find_phones").catch((e) => {
+      if (!phone) problem(e);
+      return null;
+    });
+    if (answer) {
+      const found = answer.phones;
+      if (!phone) drawLooking(answer);
       const ids = new Set(found.map((p) => p.id));
       for (const id of tried) if (!ids.has(id)) tried.delete(id);
       if (!phone) {
@@ -616,7 +634,19 @@ async function lookForPhones() {
 
 // ---- Buttons ----
 
-$("#demo").onclick = () => connect(null);
+$("#help").onclick = async () => {
+  const text = $("#trouble textarea");
+  text.value = "Reading USB…";
+  $("#copy-report").textContent = "Copy";
+  $("#trouble").showModal();
+  text.value = await invoke("usb_report").catch(messageOf);
+};
+$("#copy-report").onclick = () => {
+  $("#trouble textarea").select();
+  // A notice would be hidden behind this dialog.
+  $("#copy-report").textContent = document.execCommand("copy") ? "Copied" : "Press ⌘C to copy";
+};
+$("#close-trouble").onclick = () => $("#trouble").close();
 $("#disconnect").onclick = () => { invoke("disconnect"); show(null); };
 $("#storage").onchange = (e) => useStorage(e.target.value);
 $("#up").onclick = up;

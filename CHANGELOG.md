@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+Fixes a phone that seemed not to be found.
+
+- A phone that is plugged in but only charging looked the same as no phone at all. DroidFerry now names the phone and says how to turn on file transfer, then connects by itself.
+- Problems while looking for phones are shown instead of hidden.
+- **Phone not showing up?** lists what to check, with a USB report that you can copy into a bug report. It has no serial numbers.
+- After you let DroidFerry stop the macOS camera service once, it does so by itself for the next phone.
+- The demo phone is no longer in the window.
+- Every release is now tested on a Mac with a simulated USB phone and real mouse drags from Finder.
+
+**Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications, replacing the old one. The app is not signed with a paid Apple certificate, so macOS blocks it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
+
 ## 0.2.0
 
 First public release, for Apple Silicon and Intel Macs with macOS 10.15 or newer.

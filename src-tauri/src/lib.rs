@@ -3,6 +3,7 @@
 pub mod demo;
 pub mod names;
 pub mod transfer;
+pub mod usb;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -120,12 +121,32 @@ struct FoundPhone {
     name: String,
 }
 
+#[derive(Serialize)]
+struct Found {
+    phones: Vec<FoundPhone>,
+    /// Names of phones that are plugged in without file transfer.
+    charging: Vec<String>,
+}
+
 #[tauri::command]
-async fn find_phones() -> Answer<Vec<FoundPhone>> {
-    let found = tauri::async_runtime::spawn_blocking(MtpDevice::list_devices)
+async fn find_phones() -> Answer<Found> {
+    tauri::async_runtime::spawn_blocking(look_for_phones)
         .await
-        .map_err(|e| Problem::new("other", e.to_string()))??;
-    Ok(found
+        .map_err(|e| Problem::new("other", e.to_string()))?
+}
+
+#[tauri::command]
+async fn usb_report() -> Answer<String> {
+    tauri::async_runtime::spawn_blocking(usb::report)
+        .await
+        .map_err(|e| Problem::new("other", e.to_string()))
+}
+
+fn look_for_phones() -> Answer<Found> {
+    let found = MtpDevice::list_devices()?;
+    let ready: Vec<_> = found.iter().map(|d| (d.vendor_id, d.product_id)).collect();
+    let charging = usb::charging_only(&ready);
+    let phones = found
         .into_iter()
         .map(|d| FoundPhone {
             id: d.location_id.to_string(),
@@ -134,7 +155,8 @@ async fn find_phones() -> Answer<Vec<FoundPhone>> {
                 .or(d.manufacturer)
                 .unwrap_or_else(|| "Android phone".into()),
         })
-        .collect())
+        .collect();
+    Ok(Found { phones, charging })
 }
 
 #[derive(Serialize)]
@@ -570,6 +592,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             wants_demo,
             find_phones,
+            usb_report,
             connect,
             phone_info,
             disconnect,

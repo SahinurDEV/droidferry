@@ -34,7 +34,7 @@ Nothing needs to be installed on the phone. There is no account, no ads and no t
 2. Unlock the phone.
 3. Open its USB notification and choose **File transfer**.
 
-DroidFerry connects by itself. No phone nearby? Choose **Open the demo phone** in the app.
+DroidFerry connects by itself. If the phone is only charging, DroidFerry says so.
 
 ## What it does
 
@@ -56,7 +56,9 @@ macOS runs a camera service, `ptpcamerad`, that takes phones for itself. The old
 
 ### The phone does not show up
 
-Try another cable or USB port, unlock the phone, and check that **File transfer** is chosen, not charging only.
+Unlock the phone, swipe down, tap the USB notification and choose **File transfer** (some phones say **MTP**). Most phones start in charging-only mode every time you plug them in. If there is no such notification, the cable probably only charges; try another one. If your Mac asks to allow the accessory, choose Allow.
+
+Still nothing? Click **Phone not showing up?** in the app, copy the USB report, and [open an issue](https://github.com/SahinurDEV/droidferry/issues/new/choose).
 
 ### The window is empty or looks broken on an old macOS
 
@@ -64,7 +66,7 @@ DroidFerry draws its window with the Safari engine that is on your Mac. On macOS
 
 ### Known limits
 
-- DroidFerry is new. Automated tests run on macOS against a virtual phone that speaks the real protocol (MTP), but few real phones have been tried yet. Keep a second copy of anything you cannot lose, and please [report how your phone works](https://github.com/SahinurDEV/droidferry/issues/new/choose).
+- DroidFerry is new. Automated tests run on macOS with a simulated USB phone, but few real phones have been tried yet. Keep a second copy of anything you cannot lose, and please [report how your phone works](https://github.com/SahinurDEV/droidferry/issues/new/choose).
 - You cannot drag files out of the window yet. Use the copy button.
 
 ## Build it yourself

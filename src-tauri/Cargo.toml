@@ -1,6 +1,6 @@
 [package]
 name = "droidferry"
-version = "0.2.0"
+version = "0.3.0"
 description = "Android file transfer for Mac"
 authors = ["DroidFerry contributors"]
 license = "MIT"
@@ -30,6 +30,8 @@ dirs = "6"
 # Pinned: the built-in demo phone uses the "virtual-device" feature, which
 # mtp-rs does not cover with SemVer.
 mtp-rs = { version = "=0.43.1", features = ["virtual-device"] }
+# The same USB library that mtp-rs uses, to see phones that only charge.
+nusb = "0.2.5"
 
 [dev-dependencies]
 tempfile = "3"
