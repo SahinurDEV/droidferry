@@ -4,16 +4,19 @@
 # Protection must be off. Screenshots and logs go to the folder in $1.
 set -u
 out=$(mkdir -p "$1" && cd "$1" && pwd); cd "$(dirname "$0")"; w=/tmp/usb-phone; fails=0
-mkdir -p $w/phone/{DCIM/Camera,Documents,Download} $w/received $w/send/Trip
+mkdir -p $w/phone/{DCIM/Camera,Documents,Download} $w/received $w/send/{Trip,Big}
 cp ../../src-tauri/demo/*.jpg $w/phone/DCIM/Camera/
 cp ../../src-tauri/demo/river-morning.jpg $w/send/photo.jpg
 head -c 40000000 /dev/urandom > $w/send/Trip/video.bin; head -c 1024 /dev/urandom > $w/send/Trip/exactly-1024.bin; echo hi > $w/send/Trip/note.txt
+head -c 200000000 /dev/urandom > $w/send/Big/huge.bin; echo small > $w/send/Big/a-small.txt
 for t in usb_phone mouse ptpcamerad; do
   clang -fobjc-arc -framework Foundation -framework ApplicationServices -framework IOUSBHost -framework IOKit $t.m -o $w/$t || exit 1
 done
 shot() { screencapture -x "$out/$1.png"; }
 check() { if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); shot "FAIL-$fails"; fi; }
-wait_for() { for _ in $(seq 60); do "$@" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }
+wait_for() { for _ in $(seq ${tries:-60}); do "$@" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }
+long_wait() { tries=360 wait_for "$@"; }
+ops() { grep -cE "op=($1)" "$out/phone.log"; } # how often the Mac asked the phone for this
 owner() { ioreg -c IOUSBHostInterface -r -l -w0 | grep -A40 'MTP@0' | grep -q "UsbExclusiveOwner.*$1"; }
 # Points in the window, which is always put at 380,40 with size 640x600.
 stop_button=${STOP_BUTTON:-"581 544"}; dcim="466 277"; download="728 277"; empty="700 500"; storage="529 153"; help="700 544"; copy_report="850 545"
@@ -40,7 +43,8 @@ $w/mouse click $stop_button
 check "DroidFerry took the phone back" wait_for owner droidferry
 sleep 2; shot 4-connected
 
-# Real drags from Finder. Trip is out of the way: Finder opens folders that files are dragged over.
+# Real drags from Finder. A drag first goes to the right, and Finder opens folders that
+# files are dragged over, so no folder has anything to its left.
 osascript <<S
 tell application "Finder"
   activate
@@ -50,18 +54,38 @@ tell application "Finder"
   set current view of w to icon view
   set toolbar visible of w to false
   set bounds of w to {10, 60, 370, 400}
-  set position of item "photo.jpg" of w to {90, 90}
+  set position of item "photo.jpg" of w to {250, 90}
   set position of item "Trip" of w to {90, 230}
+  set position of item "Big" of w to {90, 90}
 end tell
 S
 sleep 1; shot 5-finder
-$w/mouse drag 100 180 $download "screencapture -x -C '$out/6-holding-over-download.png'"
+$w/mouse drag 260 180 $download "screencapture -x -C '$out/6-holding-over-download.png'"
 check "photo dragged from Finder arrived in Download" wait_for cmp $w/send/photo.jpg $w/received/Download/photo.jpg
 sleep 1; shot 7-photo-copied
 $w/mouse drag 100 320 $empty "screencapture -x -C '$out/8-holding-over-empty-space.png'"
 # Holding the photo over Download opened that folder, so this lands in it.
 check "folder dragged onto empty space arrived whole" wait_for diff -r $w/send/Trip $w/received/Download/Trip
 sleep 1; shot 9-folder-copied
+
+# Sending the same folder again sends nothing: it is all there.
+before=$(ops 100c)
+$w/mouse drag 100 320 $empty; sleep 4; shot 9a-same-folder-again
+check "a folder that is already on the phone is not sent again" test "$before" = "$(ops 100c)"
+
+# Pull the cable in the middle of a big copy. It goes on by itself afterwards.
+$w/mouse drag 100 180 $empty
+for _ in $(seq 150); do [ "$(ops 100c)" -ge $((before + 3)) ] && break; sleep 0.1; done # the folder, the small file, the big file
+screencapture -x "$out/9b-copying.png" & echo unplugged > $w/state; sleep 5; shot 9b-cable-pulled
+check "the small file arrived before the cable was pulled" cmp $w/send/Big/a-small.txt $w/received/Download/Big/a-small.txt
+check "the big file had not arrived when the cable was pulled" test ! -e $w/received/Download/Big/huge.bin
+before=$(ops 100c)
+echo files > $w/state
+for _ in $(seq 300); do [ "$(ops 100c)" -gt "$before" ] && break; sleep 0.1; done
+sleep 0.5; shot 9c-going-on
+check "the copy went on by itself after plugging in again" long_wait diff -r $w/send/Big $w/received/Download/Big
+sleep 1; shot 9d-all-there
+check "what had arrived was not sent twice" test "$(grep -c "phone received Download/Big/a-small.txt" "$out/phone.log")" = 1
 
 # And back: from the phone to a Finder window, and to the desktop.
 mkdir -p $w/inbox
@@ -80,8 +104,11 @@ S
 sleep 1; $w/mouse click 900 500; $w/mouse click $storage; sleep 1
 osascript -e 'tell application "Finder" to activate'; sleep 1 # the drag must also work from a window behind
 $w/mouse drag $download 200 250 "screencapture -x -C '$out/10-phone-folder-over-finder.png'"
-check "phone folder dragged into a Finder window arrived whole" wait_for diff -r $w/received/Download $w/inbox/Download
+check "phone folder dragged into a Finder window arrived whole" long_wait diff -r $w/received/Download $w/inbox/Download
 sleep 1; shot 11-phone-folder-arrived
+before=$(ops "1009|101b|95c1")
+$w/mouse click 900 500; sleep 0.5; $w/mouse drag $download 300 330; sleep 5; shot 11a-same-folder-to-finder-again
+check "a phone folder that is already on the Mac is not copied again" test "$(ls $w/inbox) $before" = "Download $(ops "1009|101b|95c1")"
 $w/mouse click 900 500; sleep 0.5; $w/mouse double $dcim; sleep 1; $w/mouse double $dcim; sleep 2; shot 11b-camera
 osascript -e 'tell application "System Events" to keystroke "a" using command down'; sleep 0.5
 $w/mouse drag $dcim 200 560 "screencapture -x -C '$out/11c-four-photos-over-desktop.png'"

@@ -45,16 +45,16 @@
     <footer>Drag files out to your Mac, or drop files here to put them on the phone.</footer>
   </main>
 
-  <section id="dock" aria-label="Copying" hidden>
-    <div class="line">
-      <strong id="dock-title"></strong><span id="dock-file"></span><span id="dock-numbers"></span>
-      <button class="quiet" id="dock-button">Cancel</button>
-    </div>
+  <section id="copies" aria-label="Copies" hidden>
+    <div class="line"><strong id="copies-title" role="status"></strong><button class="quiet" id="copies-button"></button></div>
+    <ul id="jobs"></ul>
+  </section>
+  <template id="water">
     <div class="water" role="progressbar" aria-label="Copy progress" aria-valuemin="0" aria-valuemax="100">
       <div class="wake"></div>
       <svg class="ferry" viewBox="0 0 44 26" aria-hidden="true"><rect x="16" y="2" width="12" height="14" rx="2" fill="currentColor"/><path d="M2 14h40l-6 10H8z" fill="#ffc531"/></svg>
     </div>
-  </section>
+  </template>
 
   <div id="dropping" hidden></div>
   <div id="notice" role="status" hidden><span></span><button hidden></button></div>

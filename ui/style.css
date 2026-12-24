@@ -101,10 +101,16 @@ footer { padding: 10px 16px; text-align: center; color: var(--soft); }
 #problem { max-width: 420px; padding: 11px 16px; border-radius: 8px; background: var(--land); }
 #problem button { margin-top: 8px; }
 
-#dock { background: var(--land); margin: 0 12px 12px; border-radius: 12px; padding: 10px 14px 8px; }
-#dock .line { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
-#dock-file { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--soft); }
-#dock-numbers { font-variant-numeric: tabular-nums; }
+#copies { background: var(--land); margin: 0 12px 12px; border-radius: 12px; padding: 8px 14px 6px; }
+#copies .line { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+#copies-title { flex: 1; }
+#jobs { list-style: none; margin: 6px 0 0; padding: 0; max-height: 132px; overflow-y: auto; }
+#jobs li { padding: 5px 0; border-top: 1px solid var(--line); }
+#jobs strong { font-weight: 600; max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+#jobs .note { flex: 1; overflow: hidden; text-overflow: ellipsis; color: var(--soft); font-variant-numeric: tabular-nums; }
+#jobs .failed .note { color: inherit; }
+#jobs button { padding: 2px 9px; min-height: 24px; }
+#jobs .x { border: 0; background: none; font-size: 17px; line-height: 1; color: var(--soft); }
 .water { position: relative; height: 30px; margin-right: 44px; }
 .water::before, .wake { content: ""; position: absolute; left: 0; bottom: 4px; height: 5px; border-radius: 3px; }
 .water::before { width: calc(100% + 44px); background: var(--water); }

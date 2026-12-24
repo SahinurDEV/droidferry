@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0
+
+A list of copies, and copies that carry on where they stopped.
+
+- **A list of copies.** Every copy has its own line: what runs now, what waits, what is finished. Cancel one copy with its × and the others go on, or cancel them all.
+- **Copy again, and only the rest is copied.** A file that is already there with the same name and size is left alone, and a folder that is already there is filled up. This works in both directions. If a copy of 500 photos stopped after 300, drag the folder again and the other 200 are copied. Before, the second copy was a whole new "Folder (1)".
+- **The cable came out?** Plug the phone in again. DroidFerry connects and goes on with the copies that were not finished.
+- **One bad file does not stop the rest.** The copy goes on, the line then says which files did not go, and Retry sends only those.
+- **Time left.** Each running copy shows its speed and about how long it still takes.
+- **Finds more phones.** macOS leaves some phones switched off on USB, and they then looked as if they were only charging. DroidFerry now asks the phone itself whether it offers file transfer.
+- An iPhone is no longer opened as if it were an Android phone.
+- The USB report says more about each phone, to make problems easier to solve.
+
+**Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications, replacing the old one. The app is not signed with a paid Apple certificate, so macOS blocks it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
+
 ## 0.4.0
 
 Drag files straight from the phone to your Mac.

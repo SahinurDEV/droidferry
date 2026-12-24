@@ -158,6 +158,7 @@ function drawCrumbs() {
   nav.replaceChildren(...parts.flatMap(({ id, name }, i) => {
     const button = el("button", { textContent: name, onclick: () => { trail.length = i; enter(); } });
     button.dataset.folder = id;
+    button.dataset.depth = i;
     return i ? [el("span", { textContent: "›" }), button] : [button];
   }));
   nav.scrollLeft = nav.scrollWidth;
@@ -372,74 +373,204 @@ async function drawPictures() {
 
 // ---- Copying ----
 
-let copying = null;
+// Every copy, as { id, title, command, args, where, phone, state, ... }. They
+// run one at a time, because a phone answers one question at a time. The state
+// is "waiting", "running", "done" or "failed".
+const jobs = [];
+let copying = null; // the job that runs now
 let copies = 0;
-const waiting = [];
-function copyToPhone(paths, folder = { id: here(), name: hereName() }) {
+let tidy;
+const active = (job) => job.state === "waiting" || job.state === "running";
+
+function copyToPhone(paths, folder = { id: here(), name: hereName(), names: trail.map((t) => t.name) }) {
   if (!paths.length) return notice("That app does not hand over a file. Drag it to the desktop first, then drop it here.");
   if (!phone) return notice("Connect a phone first, then drop the files again.");
   if (!canReceive()) return notice("This phone storage is read-only.");
-  copy(`Copying ${count(paths.length)} to ${folder.name}`, "copy_to_phone", { storage, folder: folder.id, paths }, folder);
+  copy({
+    title: `${count(paths.length)} to ${folder.name}`,
+    command: "copy_to_phone",
+    args: { storage, folder: folder.id, paths },
+    folder,
+    where: { storage: store().name, names: folder.names },
+  });
 }
 
-function copy(title, command, args, folder, to) {
-  waiting.push({ id: String(++copies), title, command, args, folder, to });
-  if (copying) dockTitle();
-  else runCopies();
-}
-
-function dockTitle() {
-  $("#dock-title").textContent = copying.title + (waiting.length ? ` (${waiting.length} more waiting)` : "");
+function copy(job) {
+  jobs.push(Object.assign(job, { id: String(++copies), state: "waiting", phone: phone.name }));
+  runCopies();
 }
 
 async function runCopies() {
-  while ((copying = waiting.shift())) {
-    const job = copying;
-    const began = performance.now();
-    const water = $(".water");
-    $("#dock").hidden = false;
-    $("#dock-button").disabled = false;
-    $("#dock-file").textContent = "Preparing…";
-    $("#dock-numbers").textContent = "";
-    water.style.setProperty("--done", "0%");
-    dockTitle();
-    const progress = new Channel();
-    progress.onmessage = ({ file, done, total }) => {
-      if (copying !== job) return;
-      const percent = total ? (done / total) * 100 : 100;
-      const speed = done / ((performance.now() - began) / 1000);
-      $("#dock-file").textContent = file;
-      $("#dock-numbers").textContent = `${bytes(done)} of ${bytes(total)}, ${bytes(speed)}/s`;
-      water.style.setProperty("--done", `${percent}%`);
-      water.setAttribute("aria-valuenow", Math.round(percent));
-    };
-    let made;
-    try {
-      const answer = await invoke(job.command, { transfer: job.id, progress, ...job.args });
-      if (job.folder) {
-        made = answer;
-        notice(`Copied ${count(made.length)} to ${job.folder.name}.`);
-      } else notice(`Copied ${count(job.args.files.length)} to ${job.to}.`);
-    } catch (e) {
-      if (e.code === "cancelled") {
-        for (const { args } of waiting.splice(0))
-          if (args.files) invoke("forget_promises", { promises: args.files.map((f) => f.promise) });
-        notice("Copy cancelled. Files that were already finished were kept.");
-      } else notice(`Copy stopped. ${messageOf(e)}`);
-    }
-    if (job.folder && phone) {
-      if (job.folder.id === here() && job.args.storage === storage) load({ quiet: true, select: made });
-      refreshSpace();
-    }
+  drawJobs();
+  if (copying) return;
+  clearTimeout(tidy);
+  let job;
+  while (phone && (job = jobs.find((j) => j.state === "waiting" && j.phone === phone.name))) {
+    copying = job;
+    Object.assign(job, { state: "running", file: "Preparing…", done: 0, total: 0, marks: [] });
+    drawJobs();
+    await run(job);
+    copying = null;
+    drawJobs();
   }
-  $("#dock").hidden = true;
   drawPictures();
+  // Finished copies leave by themselves. Those that need a look stay.
+  tidy = setTimeout(() => !copying && drop(...jobs.filter((j) => j.state === "done")), 8000);
+}
+
+async function run(job) {
+  const progress = new Channel();
+  progress.onmessage = (now) => {
+    if (job.state !== "running") return;
+    Object.assign(job, now);
+    // The speed is that of the last few seconds.
+    const time = performance.now();
+    job.marks.push([time, now.done]);
+    while (job.marks.length > 2 && job.marks[1][0] < time - 5000) job.marks.shift();
+    drawProgress(job);
+  };
+  try {
+    if (job.stale) await locate(job);
+    if (job.cancelled) throw { code: "cancelled" };
+    job.result = await invoke(job.command, { transfer: job.id, progress, ...job.args });
+    job.state = job.result.failed.length ? "failed" : "done";
+  } catch (e) {
+    if (job.cancelled) drop(job);
+    else if (e.code === "cancelled" || !(await invoke("phone_info").then(() => true, () => false))) {
+      // The phone went away. The copy goes on when it is back.
+      Object.assign(job, { state: "waiting", stale: true });
+      if (phone) lost({ message: "The phone was disconnected. Plug it in again, and the copies go on." });
+    } else Object.assign(job, { state: "failed", result: null, problem: messageOf(e) });
+  }
+  if (job.folder && phone) {
+    if (job.folder.id === here() && job.args.storage === storage) load({ quiet: true, select: job.result?.made });
+    refreshSpace();
+  }
+}
+
+/** After the phone was away, its files have new ids: find them again by name. */
+async function locate(job) {
+  const { where, args } = job;
+  const found = phone.storages.find((s) => s.name === where.storage);
+  if (!found) throw { message: `${where.storage} is not on the phone now.` };
+  const inside = (folder) => invoke("list_phone", { storage: found.id, folder });
+  let folder = "0";
+  for (const name of where.names) {
+    const next = (await inside(folder)).find((i) => i.folder && i.name === name);
+    if (!next) throw { message: `The folder ${name} is no longer on the phone.` };
+    folder = next.id;
+  }
+  args.storage = found.id;
+  if (args.files) {
+    const now = await inside(folder);
+    for (const file of args.files) {
+      const same = now.find((i) => i.name === file.name);
+      if (!same) throw { message: `${file.name} is no longer on the phone.` };
+      file.id = same.id;
+    }
+  } else args.folder = job.folder.id = folder;
+  job.stale = false;
+}
+
+/** Tell the Mac that files it waits for are not coming now. */
+function forget(job) {
+  if (job.args.files) invoke("forget_promises", { promises: job.args.files.map((f) => f.promise) });
+}
+
+function drop(...gone) {
+  for (const job of gone) jobs.splice(jobs.indexOf(job), 1);
+  drawJobs();
+}
+
+/** Stop a copy that runs or waits; take any other off the list. */
+function cancel(job) {
+  if (job.state === "running") {
+    job.cancelled = true;
+    invoke("cancel_transfer", { transfer: job.id });
+    return drawJobs();
+  }
+  if (job.state === "waiting") forget(job);
+  drop(job);
+}
+
+function retry(job) {
+  job.state = "waiting";
+  runCopies();
+}
+
+function left(seconds) {
+  if (seconds < 10) return "a few seconds left";
+  if (seconds < 55) return `about ${Math.ceil(seconds / 10) * 10} seconds left`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `about ${count(minutes, "minute")} left`;
+  return `about ${count(Math.floor(minutes / 60), "hour")}${minutes % 60 ? ` ${minutes % 60} min` : ""} left`;
+}
+
+function noteOf(job) {
+  if (job.state === "waiting") return phone?.name === job.phone ? "Waiting" : `Waits for ${job.phone}`;
+  if (job.state === "running") {
+    if (job.cancelled) return "Stopping…";
+    if (!job.total) return job.file;
+    const [from, at] = [job.marks[0], job.marks.at(-1)];
+    const speed = at[0] - from[0] > 1000 ? ((at[1] - from[1]) / (at[0] - from[0])) * 1000 : 0;
+    return [job.file, `${bytes(job.done)} of ${bytes(job.total)}`, speed && `${bytes(speed)}/s`, speed && left((job.total - job.done) / speed)]
+      .filter(Boolean).join(" · ");
+  }
+  const result = job.result;
+  if (!result) return job.problem;
+  const [bad] = result.failed;
+  if (bad) return `${count(result.failed.length, "file")} did not go. ${bad.name}: ${bad.message}`;
+  if (!result.copied) return result.skipped ? "Already there, nothing to copy" : "Done";
+  return `Copied ${count(result.copied, "file")}${result.skipped ? `, ${result.skipped} already there` : ""}`;
+}
+
+const percentOf = (job) => (job.total ? (job.done / job.total) * 100 : 0);
+
+function drawJobs() {
+  const busy = jobs.filter(active).length;
+  $("#copies").hidden = !jobs.length;
+  $("#copies-title").textContent = busy
+    ? copying ? `Copying${busy > 1 ? `, ${busy - 1} more waiting` : ""}` : "Copies wait for the phone"
+    : jobs.some((j) => j.state === "failed") ? "Some files did not go" : "Copies finished";
+  $("#copies-button").textContent = busy ? "Cancel all" : "Clear";
+  const rank = ["running", "waiting", "failed", "done"];
+  $("#jobs").replaceChildren(...[...jobs].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map(drawJob));
+}
+
+function drawJob(job) {
+  const note = noteOf(job);
+  const x = el("button", { className: "x", textContent: "×", onclick: () => cancel(job) });
+  x.setAttribute("aria-label", active(job) ? `Cancel ${job.title}` : `Remove ${job.title} from the list`);
+  x.title = active(job) ? "Cancel this copy" : "Remove from the list";
+  x.disabled = !!job.cancelled;
+  const row = el("li", { className: job.state },
+    el("div", { className: "line" },
+      el("strong", { textContent: job.title }),
+      el("span", { className: "note", textContent: note, title: note }),
+      ...(job.state === "failed" ? [el("button", { textContent: "Retry", onclick: () => retry(job) })] : []),
+      x));
+  if (job.state === "running") {
+    row.append($("#water").content.cloneNode(true));
+    $(".water", row).style.setProperty("--done", `${percentOf(job)}%`);
+  }
+  job.row = row;
+  return row;
+}
+
+function drawProgress(job) {
+  if (!job.row.isConnected) return;
+  const note = noteOf(job);
+  Object.assign($(".note", job.row), { textContent: note, title: note });
+  const water = $(".water", job.row);
+  water.style.setProperty("--done", `${percentOf(job)}%`);
+  water.setAttribute("aria-valuenow", Math.round(percentOf(job)));
 }
 
 // ---- Dragging files out to the computer ----
 
 let grab = null; // where the button went down on an item
 let draggingOut = false;
+let outgoing; // where on the phone the dragged files are
 
 list.addEventListener("mousedown", (e) => {
   const item = e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && itemAt(e.target);
@@ -453,6 +584,7 @@ window.addEventListener("mousemove", async (e) => {
   if (!shown.includes(item)) return;
   if (!selected.has(item.id)) pick(shown.indexOf(item));
   const items = chosen().map(({ id, name, folder }) => ({ storage, id, name, folder }));
+  outgoing = { storage: store().name, names: trail.map((t) => t.name) };
   draggingOut = true;
   const began = await invoke("drag_files_out", { items }).catch(complain);
   if (!began) draggingOut = false; // otherwise "drag-ended" says when
@@ -471,8 +603,10 @@ listen("file-promised", ({ payload }) => {
   promisedTimer = setTimeout(() => {
     const files = promised;
     promised = [];
-    const to = files[0].path.split("/").at(-2) || "your Mac";
-    copy(`Copying ${count(files.length)} to ${to}`, "copy_to_computer", { storage: files[0].storage, files }, null, to);
+    const job = { command: "copy_to_computer", args: { storage: files[0].storage, files }, where: outgoing };
+    if (!phone) return forget(job);
+    job.title = `${count(files.length)} to ${files[0].path.split("/").at(-2) || "your Mac"}`;
+    copy(job);
   }, 120);
 });
 
@@ -491,11 +625,15 @@ function targetAt({ x, y }) {
   const scale = scaleOf();
   const node = document.elementFromPoint(x / scale, y / scale);
   const item = itemAt(node);
-  if (item?.folder) return { id: item.id, name: item.name, node: node.closest(".item"), opens: () => into(item) };
+  const names = trail.map((t) => t.name);
+  if (item?.folder)
+    return { id: item.id, name: item.name, names: [...names, item.name], node: node.closest(".item"), opens: () => into(item) };
   const crumb = node?.closest?.("#crumbs button");
-  if (crumb && crumb.dataset.folder !== here())
-    return { id: crumb.dataset.folder, name: crumb.textContent, node: crumb, opens: () => crumb.click() };
-  return { id: here(), name: hereName(), node: list };
+  if (crumb && crumb.dataset.folder !== here()) {
+    names.length = Number(crumb.dataset.depth);
+    return { id: crumb.dataset.folder, name: crumb.textContent, names, node: crumb, opens: () => crumb.click() };
+  }
+  return { id: here(), name: hereName(), names, node: list };
 }
 
 function letGo() {
@@ -531,8 +669,8 @@ window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
   letGo();
   if ($("dialog[open]")) return;
   if (!phone) return copyToPhone(payload.paths);
-  const { id, name } = targetAt(payload.position);
-  copyToPhone(payload.paths, { id, name });
+  const { id, name, names } = targetAt(payload.position);
+  copyToPhone(payload.paths, { id, name, names });
 });
 
 // ---- Connecting ----
@@ -546,11 +684,19 @@ function show(info, id) {
   letGo();
   pictures.clear();
   pictureQueue = [];
-  if (!info) return;
+  if (!info) {
+    // What still has to be copied waits for the phone to come back.
+    for (const job of jobs.filter(active)) {
+      job.stale = true;
+      if (job.state === "waiting") forget(job);
+    }
+    return drawJobs();
+  }
   $("#phone-name").textContent = info.name;
   $("#storage").hidden = info.storages.length < 2;
   $("#storage").replaceChildren(...info.storages.map((s) => el("option", { value: s.id, textContent: s.name })));
   useStorage(info.storages[0].id);
+  runCopies();
 }
 
 function useStorage(id) {
@@ -574,6 +720,8 @@ async function refreshSpace() {
 }
 
 function lost(e) {
+  // Connect again by itself when copies wait for this phone.
+  if (jobs.some(active)) tried.delete(phoneId);
   invoke("disconnect");
   show(null);
   problem(e);
@@ -619,10 +767,11 @@ async function connect(id, takeOver = false) {
   if (again) await connect(id, true);
 }
 
-function drawLooking({ phones, charging }) {
+function drawLooking({ phones, charging, iphone }) {
   $("#looking").textContent = phones.length ? ""
     : charging.length
       ? `${charging[0]} is plugged in, but it is only charging. On the phone, swipe down, tap the USB notification and choose File transfer. DroidFerry then opens it by itself.`
+      : iphone ? "An iPhone or iPad is plugged in. DroidFerry is for Android phones; use Finder for an iPhone."
       : "Looking for your phone… No phone on USB yet.";
   $("#looking").classList.toggle("found", !phones.length && !!charging.length);
 }
@@ -678,9 +827,9 @@ $("#view").onclick = () => { view = view === "grid" ? "list" : "grid"; remember(
 $("#new").onclick = newFolder;
 $("#rename").onclick = rename;
 $("#delete").onclick = remove;
-$("#dock-button").onclick = (e) => {
-  e.target.disabled = true;
-  if (copying) invoke("cancel_transfer", { transfer: copying.id });
+$("#copies-button").onclick = () => {
+  const busy = jobs.some(active);
+  for (const job of [...jobs]) if (!busy || active(job)) cancel(job);
 };
 $("#preview button").onclick = () => $("#preview").close();
 $("#preview").onclose = () => $("#preview img").removeAttribute("src");

@@ -129,6 +129,8 @@ struct Found {
     phones: Vec<FoundPhone>,
     /// Names of phones that are plugged in without file transfer.
     charging: Vec<String>,
+    /// An iPhone or iPad is plugged in: not what this app is for.
+    iphone: bool,
 }
 
 #[tauri::command]
@@ -146,7 +148,9 @@ async fn usb_report() -> Answer<String> {
 }
 
 fn look_for_phones() -> Answer<Found> {
-    let found = MtpDevice::list_devices()?;
+    let mut found = MtpDevice::list_devices_with_known(&usb::hidden_file_transfer())?;
+    let iphone = found.iter().any(|d| d.vendor_id == usb::APPLE);
+    found.retain(|d| d.vendor_id != usb::APPLE);
     let ready: Vec<_> = found.iter().map(|d| (d.vendor_id, d.product_id)).collect();
     let charging = usb::charging_only(&ready);
     let phones = found
@@ -159,7 +163,11 @@ fn look_for_phones() -> Answer<Found> {
                 .unwrap_or_else(|| "Android phone".into()),
         })
         .collect();
-    Ok(Found { phones, charging })
+    Ok(Found {
+        phones,
+        charging,
+        iphone,
+    })
 }
 
 #[derive(Serialize)]
@@ -259,7 +267,10 @@ async fn open_phone(location: u64, take_over: bool) -> Result<MtpDevice, MtpErro
                 .status()
                 .await;
         }
-        result = MtpDevice::open_by_location(location).await;
+        result = MtpDevice::builder()
+            .known_devices(&usb::hidden_file_transfer())
+            .open_by_location(location)
+            .await;
         if !matches!(&result, Err(e) if e.is_exclusive_access()) {
             break;
         }
@@ -534,6 +545,37 @@ struct Promised {
     promise: String,
     id: String,
     path: PathBuf,
+    twin: Option<PathBuf>,
+}
+
+/// What a copy did, for the window.
+#[derive(Serialize)]
+struct Copied {
+    copied: u64,
+    skipped: u64,
+    failed: Vec<FailedFile>,
+    made: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct FailedFile {
+    name: String,
+    message: String,
+}
+
+impl From<transfer::Outcome> for Copied {
+    fn from(out: transfer::Outcome) -> Self {
+        let failed = out.failed.into_iter().map(|(name, e)| FailedFile {
+            name,
+            message: Problem::from(e).message,
+        });
+        Self {
+            copied: out.copied,
+            skipped: out.skipped,
+            failed: failed.collect(),
+            made: out.made.iter().map(|h| h.0.to_string()).collect(),
+        }
+    }
 }
 
 /// Copy files that were dragged out of the window to where they were dropped.
@@ -545,21 +587,27 @@ async fn copy_to_computer(
     storage: String,
     files: Vec<Promised>,
     progress: Channel<Progress>,
-) -> Answer<()> {
+) -> Answer<Copied> {
     let copy = async {
         let running = Registered::new(&app, transfer);
         let storage = app.storage(&storage).await?;
         let wanted = files
             .iter()
-            .map(|f| Ok((ObjectHandle(parse(&f.id)?), f.path.clone())))
+            .map(|f| {
+                Ok(transfer::Wanted {
+                    handle: ObjectHandle(parse(&f.id)?),
+                    path: f.path.clone(),
+                    twin: f.twin.clone(),
+                })
+            })
             .collect::<Answer<Vec<_>>>()?;
         let job = Job {
             cancel: &running.cancel,
             report: &reporter(progress),
         };
-        Ok(transfer::download(&storage, &wanted, &job).await?)
+        Ok(transfer::download(&storage, &wanted, &job).await?.into())
     };
-    let result: Answer<()> = copy.await;
+    let result: Answer<Copied> = copy.await;
     let promises = files.into_iter().map(|f| f.promise).collect();
     end_promises(handle, promises, result.is_ok());
     result
@@ -586,7 +634,7 @@ async fn copy_to_phone(
     folder: String,
     paths: Vec<PathBuf>,
     progress: Channel<Progress>,
-) -> Answer<Vec<String>> {
+) -> Answer<Copied> {
     let running = Registered::new(&app, transfer);
     let storage = app.storage(&storage).await?;
     let folder = ObjectHandle(parse(&folder)?);
@@ -594,8 +642,9 @@ async fn copy_to_phone(
         cancel: &running.cancel,
         report: &reporter(progress),
     };
-    let made = transfer::upload(&storage, folder, &paths, &job).await?;
-    Ok(made.iter().map(|h| h.0.to_string()).collect())
+    Ok(transfer::upload(&storage, folder, &paths, &job)
+        .await?
+        .into())
 }
 
 #[tauri::command]

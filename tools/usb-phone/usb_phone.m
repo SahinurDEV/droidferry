@@ -119,6 +119,7 @@ static void command(uint16_t op, uint32_t tid) {
   answer(0x2001, tid);
 }
 
+static BOOL half; // a file was announced, but its contents have not arrived
 static void received(NSData *body) {
   const uint8_t *b = body.bytes;
   if (dataOp == 0x100C) {
@@ -131,7 +132,9 @@ static void received(NSData *body) {
       [NSFileManager.defaultManager createDirectoryAtPath:[outDir stringByAppendingPathComponent:pathOf(incoming)] withIntermediateDirectories:YES attributes:nil error:nil];
     NSMutableData *r = [NSMutableData data]; p32(r, 0x10001); p32(r, cmd[1]); p32(r, incoming.handle);
     sendPacket(3, 0x2001, dataTid, r);
+    half = !incoming.folder;
   } else {
+    half = NO;
     incoming.data = [body mutableCopy];
     NSString *to = [outDir stringByAppendingPathComponent:pathOf(incoming)];
     [NSFileManager.defaultManager createDirectoryAtPath:to.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
@@ -277,6 +280,8 @@ static void setPlugged(BOOL on) {
   [rx setLength:0]; [tx removeAllObjects]; needZero = NO; dataOp = 0; traced = 0;
   if (!on) [port updateLinkState:IOUSBHostCILinkStateRxDetect speed:IOUSBHostCIDeviceSpeedNone inhibitLinkStateChange:YES error:&e];
   port.connected = on;
+  // Like Android, forget a file whose contents never arrived.
+  if (!on && half) { LOG("phone dropped the unfinished %s", pathOf(incoming).UTF8String); [objects removeObject:incoming]; half = NO; }
   LOG("== phone %s", on ? "plugged in" : "unplugged");
 }
 

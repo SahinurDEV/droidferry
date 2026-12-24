@@ -1,9 +1,11 @@
 //! Copying between the phone and this computer. No UI code here, so the tests
 //! can run all of it against a virtual phone.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::{Duration, UNIX_EPOCH};
 
 use mtp_rs::{
@@ -60,17 +62,6 @@ pub fn parent_of(handle: ObjectHandle) -> Option<ObjectHandle> {
     (handle != ObjectHandle::ROOT).then_some(handle)
 }
 
-async fn phone_names(
-    storage: &Storage,
-    folder: ObjectHandle,
-    job: &Job<'_>,
-) -> Result<HashSet<String>, Failure> {
-    let objects = storage
-        .list_objects_with_cancel(parent_of(folder), Some(job.cancel))
-        .await?;
-    Ok(objects.iter().map(|o| o.filename.to_lowercase()).collect())
-}
-
 /// Phones usually send local time without a zone. Read it in this computer's
 /// zone, which is nearly always the phone's zone too.
 fn unix_seconds(date: DateTime) -> Option<i64> {
@@ -90,40 +81,163 @@ struct PhoneFile {
     modified: Option<DateTime>,
 }
 
-/// Copy each phone object (a file, or a folder with everything in it) to its
-/// path. Nothing may exist at these paths yet.
+/// A phone object (a file, or a folder with everything in it) to copy.
+pub struct Wanted {
+    pub handle: ObjectHandle,
+    /// Where it goes.
+    pub path: PathBuf,
+    /// Where it would have gone if nothing had been in the way. When the same
+    /// thing is already there, the copy continues there instead.
+    pub twin: Option<PathBuf>,
+}
+
+/// What a copy did.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// Files copied now.
+    pub copied: u64,
+    /// Files that were already there, with the same name and size.
+    pub skipped: u64,
+    /// Files that could not be copied, and why. The others were still copied.
+    pub failed: Vec<(String, Failure)>,
+    /// Uploads only: what is now directly inside the target folder.
+    pub made: Vec<ObjectHandle>,
+}
+
+impl Failure {
+    /// Whether the whole copy must stop, and not only one file.
+    fn stops_all(&self) -> bool {
+        match self {
+            Failure::Cancelled => true,
+            Failure::Local(_) => false,
+            Failure::Phone(e) => !matches!(
+                e,
+                MtpError::NotFound
+                    | MtpError::StaleHandle
+                    | MtpError::AccessDenied
+                    | MtpError::Unsupported
+                    | MtpError::NameTooLong { .. }
+                    | MtpError::AlreadyExists
+            ),
+        }
+    }
+}
+
+impl Outcome {
+    /// Count one file. An error that concerns only this file is noted, and the
+    /// copy goes on.
+    fn count<T>(&mut self, name: &str, result: Result<T, Failure>) -> Result<Option<T>, Failure> {
+        match result {
+            Ok(value) => {
+                self.copied += 1;
+                Ok(Some(value))
+            }
+            Err(e) if e.stops_all() => Err(e),
+            Err(e) => {
+                self.failed.push((name.to_owned(), e));
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// A phone that cannot say sizes over 4 GB says this instead.
+const SIZE_UNKNOWN: u64 = u32::MAX as u64;
+
+/// What is in a local folder: the name in lower case, then the name as it is
+/// and, for a file, its size. A folder that is not there is empty.
+fn local_names(dir: &Path) -> Result<HashMap<String, (String, Option<u64>)>, Failure> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(e) => return Err(local(dir)(e)),
+    };
+    let mut names = HashMap::new();
+    for entry in entries {
+        let entry = entry.map_err(local(dir))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let size = match entry.metadata() {
+            Ok(meta) if meta.is_file() => Some(meta.len()),
+            Ok(meta) if meta.is_dir() => None,
+            // Something else with this name: never the same as a phone file.
+            _ => Some(u64::MAX),
+        };
+        names.insert(name.to_lowercase(), (name, size));
+    }
+    Ok(names)
+}
+
+/// A name next to `path` that is still free.
+fn free_sibling(path: &Path) -> Result<PathBuf, Failure> {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let taken = local_names(dir)?.into_keys().collect();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    Ok(dir.join(unique(&name, &taken)))
+}
+
+/// Copy phone objects to this computer. A file that is already there with the
+/// same size is left alone, and a folder that is already there is filled up, so
+/// that a copy that was cut short can simply be made again. Nothing is ever
+/// overwritten.
 pub async fn download(
     storage: &Storage,
-    wanted: &[(ObjectHandle, PathBuf)],
+    wanted: &[Wanted],
     job: &Job<'_>,
-) -> Result<(), Failure> {
+) -> Result<Outcome, Failure> {
+    let mut out = Outcome::default();
     // Plan first, so the progress bar knows the total from the start.
     let (mut dirs, mut files) = (Vec::new(), Vec::new());
     let mut pending = Vec::new();
-    for (handle, path) in wanted {
+    for want in wanted {
         job.check()?;
-        let object = storage.get_object_info(*handle).await?;
-        if tokio::fs::try_exists(path).await.map_err(local(path))? {
-            return Err(already_exists(path));
+        let object = storage.get_object_info(want.handle).await?;
+        let same = |path: &Path| match std::fs::metadata(path) {
+            Ok(meta) if object.is_folder() => meta.is_dir(),
+            Ok(meta) => meta.is_file() && meta.len() == object.size,
+            Err(_) => false,
+        };
+        let path = match &want.twin {
+            Some(twin) if same(twin) => twin,
+            _ => &want.path,
+        };
+        if same(path) && !object.is_folder() {
+            out.skipped += 1;
+            continue;
         }
+        let path = if same(path) || !path.try_exists().map_err(local(path))? {
+            path.clone()
+        } else {
+            free_sibling(path)?
+        };
         if object.is_folder() {
-            pending.push((object.handle, path.clone()));
+            pending.push((object.handle, path));
         } else {
             files.push(PhoneFile {
-                handle: *handle,
-                path: path.clone(),
+                handle: want.handle,
+                path,
                 size: object.size,
                 modified: object.modified,
             });
         }
     }
     while let Some((folder, dir)) = pending.pop() {
-        let mut taken = HashSet::new();
+        let mut there = local_names(&dir)?;
+        let mut taken: HashSet<String> = there.keys().cloned().collect();
         for object in storage
             .list_objects_with_cancel(Some(folder), Some(job.cancel))
             .await?
         {
-            let name = unique(&safe_local_name(&object.filename), &taken);
+            let name = safe_local_name(&object.filename);
+            // Taking it out of `there` means that only one phone object can
+            // match what is already in the folder.
+            let name = match there.remove(&name.to_lowercase()) {
+                Some((_, Some(size))) if !object.is_folder() && size == object.size => {
+                    out.skipped += 1;
+                    continue;
+                }
+                Some((name, None)) if object.is_folder() => name,
+                _ => unique(&name, &taken),
+            };
             taken.insert(name.to_lowercase());
             let path = dir.join(name);
             if object.is_folder() {
@@ -147,27 +261,25 @@ pub async fn download(
     let mut done = 0;
     for file in &files {
         job.check()?;
-        done += download_file(storage, file, done, total, job).await?;
+        let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+        let result = download_file(storage, file, &name, done, total, job).await;
+        out.count(&name, result)?;
+        done += file.size;
     }
-    Ok(())
+    Ok(out)
 }
 
 async fn download_file(
     storage: &Storage,
     file: &PhoneFile,
+    name: &str,
     done: u64,
     total: u64,
     job: &Job<'_>,
 ) -> Result<u64, Failure> {
-    let name = file
-        .path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
     // Write under a temporary name: a file with its real name is always whole.
     let part = file.path.with_file_name(format!("{name}.droidferry-part"));
-    let result = write_part(storage, file, &name, &part, done, total, job).await;
+    let result = write_part(storage, file, name, &part, done, total, job).await;
     let result = match result {
         // Someone may have created the real name while we were copying.
         Ok(_) if tokio::fs::try_exists(&file.path).await.unwrap_or(true) => {
@@ -229,9 +341,24 @@ async fn write_part(
     Ok(received)
 }
 
+/// A local file or folder to upload.
+enum Node {
+    File {
+        path: PathBuf,
+        name: String,
+        size: u64,
+    },
+    Folder {
+        name: String,
+        inside: Vec<Node>,
+    },
+}
+
 enum Step {
     /// Go into this new folder, created inside the current one.
-    Enter(String),
+    Make(String),
+    /// Go into this folder, which is already on the phone.
+    Enter(ObjectHandle),
     Leave,
     File {
         path: PathBuf,
@@ -240,33 +367,31 @@ enum Step {
     },
 }
 
-/// Copy local files and folders into a phone folder. Returns the handles
-/// created directly inside `folder`.
+/// Copy local files and folders into a phone folder. A file that is already
+/// there with the same size is left alone, and a folder that is already there
+/// is filled up, so that a copy that was cut short can simply be made again.
 pub async fn upload(
     storage: &Storage,
     folder: ObjectHandle,
     paths: &[PathBuf],
     job: &Job<'_>,
-) -> Result<Vec<ObjectHandle>, Failure> {
-    let mut taken = phone_names(storage, folder, job).await?;
-    let mut steps = Vec::new();
+) -> Result<Outcome, Failure> {
+    let mut out = Outcome::default();
+    let mut nodes = Vec::new();
     for path in paths {
-        let name = path
-            .file_name()
-            .ok_or_else(|| Failure::Local(format!("{} cannot be copied", path.display())))?
-            .to_string_lossy();
-        let name = unique(&safe_local_name(&name), &taken);
-        taken.insert(name.to_lowercase());
+        job.check()?;
+        let shown = path.file_name().unwrap_or(path.as_os_str());
+        let shown = shown.to_string_lossy().into_owned();
+        let name = safe_local_name(&shown);
         let path = path.clone();
-        steps.extend(
-            tokio::task::spawn_blocking(move || {
-                let mut steps = Vec::new();
-                plan_upload(&path, name, &mut steps).map(|()| steps)
-            })
-            .await
-            .map_err(|e| Failure::Local(e.to_string()))??,
-        );
+        let read = tokio::task::spawn_blocking(move || read_tree(&path, name));
+        match read.await.map_err(|e| Failure::Local(e.to_string()))? {
+            Ok(node) => nodes.push(node),
+            Err(e) => out.failed.push((shown, e)),
+        }
     }
+    let mut steps = Vec::new();
+    plan_upload(storage, Some(folder), nodes, job, &mut steps, &mut out).await?;
     let total = steps
         .iter()
         .map(|s| {
@@ -283,53 +408,68 @@ pub async fn upload(
         return Err(Failure::Phone(MtpError::StorageFull));
     }
 
-    let mut stack = vec![folder];
-    let mut created = Vec::new();
+    // `None` is a folder that could not be made: what belongs in it fails too.
+    let mut stack = vec![Some(folder)];
     let mut done = 0;
     for step in steps {
         job.check()?;
-        let parent = parent_of(*stack.last().expect("Enter and Leave are balanced"));
+        let parent = *stack.last().expect("entering and leaving are balanced");
         let top = stack.len() == 1;
-        match step {
-            Step::Enter(name) => {
-                let handle = storage.create_folder(parent, &name).await?;
-                if top {
-                    created.push(handle);
-                }
-                stack.push(handle);
+        let made = match step {
+            Step::Enter(handle) => {
+                stack.push(Some(handle));
+                Some(handle)
+            }
+            Step::Make(name) => {
+                let made = match parent {
+                    Some(parent) => {
+                        let made = storage.create_folder(parent_of(parent), &name).await;
+                        out.count(&name, made.map_err(Failure::from))?
+                    }
+                    None => None,
+                };
+                // Only files are counted.
+                out.copied -= u64::from(made.is_some());
+                stack.push(made);
+                made
             }
             Step::Leave => {
                 stack.pop();
+                None
             }
             Step::File { path, name, size } => {
-                let handle =
-                    upload_file(storage, parent, &path, &name, size, done, total, job).await?;
+                let result = match parent {
+                    Some(parent) => {
+                        let parent = parent_of(parent);
+                        upload_file(storage, parent, &path, &name, size, done, total, job).await
+                    }
+                    None => Err(Failure::Local("its folder could not be made".into())),
+                };
                 done += size;
-                if top {
-                    created.push(handle);
-                }
+                out.count(&name, result)?
             }
+        };
+        if top {
+            out.made.extend(made);
         }
     }
-    Ok(created)
+    Ok(out)
 }
 
-fn plan_upload(path: &Path, name: String, steps: &mut Vec<Step>) -> Result<(), Failure> {
+fn read_tree(path: &Path, name: String) -> Result<Node, Failure> {
     let meta = std::fs::metadata(path).map_err(local(path))?;
     if !meta.is_dir() {
-        steps.push(Step::File {
+        return Ok(Node::File {
             path: path.to_owned(),
             name,
             size: meta.len(),
         });
-        return Ok(());
     }
-    steps.push(Step::Enter(name));
-    let mut taken = HashSet::new();
     let mut entries: Vec<_> = std::fs::read_dir(path)
         .and_then(Iterator::collect)
         .map_err(local(path))?;
     entries.sort_by_key(std::fs::DirEntry::file_name);
+    let mut inside = Vec::new();
     for entry in entries {
         // Links inside a folder can point anywhere, even back to the folder
         // itself, so they are not followed.
@@ -337,15 +477,72 @@ fn plan_upload(path: &Path, name: String, steps: &mut Vec<Step>) -> Result<(), F
         if kind.is_symlink() || entry.file_name() == ".DS_Store" {
             continue;
         }
-        let name = unique(
-            &safe_local_name(&entry.file_name().to_string_lossy()),
-            &taken,
-        );
-        taken.insert(name.to_lowercase());
-        plan_upload(&entry.path(), name, steps)?;
+        let name = safe_local_name(&entry.file_name().to_string_lossy());
+        inside.push(read_tree(&entry.path(), name)?);
     }
-    steps.push(Step::Leave);
-    Ok(())
+    Ok(Node::Folder { name, inside })
+}
+
+/// Turn local files into steps, leaving out what the phone folder already has.
+/// `folder` is `None` for a folder that is not on the phone yet.
+fn plan_upload<'a>(
+    storage: &'a Storage,
+    folder: Option<ObjectHandle>,
+    nodes: Vec<Node>,
+    job: &'a Job<'a>,
+    steps: &'a mut Vec<Step>,
+    out: &'a mut Outcome,
+) -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 'a>> {
+    Box::pin(async move {
+        // The name in lower case, then the handle and, for a file, its size.
+        let mut there = HashMap::new();
+        if let Some(folder) = folder {
+            for o in storage
+                .list_objects_with_cancel(parent_of(folder), Some(job.cancel))
+                .await?
+            {
+                let size = (!o.is_folder()).then_some(o.size);
+                there.insert(o.filename.to_lowercase(), (o.handle, size));
+            }
+        }
+        let mut taken: HashSet<String> = there.keys().cloned().collect();
+        for node in nodes {
+            let name = match &node {
+                Node::File { name, .. } | Node::Folder { name, .. } => name,
+            };
+            // Taking it out of `there` means that only one local file can
+            // match what is already on the phone.
+            let same = there.remove(&name.to_lowercase());
+            let free = unique(name, &taken);
+            match (node, same) {
+                (Node::File { size, .. }, Some((_, Some(on_phone))))
+                    if on_phone == size || (on_phone == SIZE_UNKNOWN && size > SIZE_UNKNOWN) =>
+                {
+                    out.skipped += 1;
+                }
+                (Node::Folder { inside, .. }, Some((handle, None))) => {
+                    steps.push(Step::Enter(handle));
+                    plan_upload(storage, Some(handle), inside, job, steps, out).await?;
+                    steps.push(Step::Leave);
+                }
+                (Node::File { path, size, .. }, _) => {
+                    taken.insert(free.to_lowercase());
+                    steps.push(Step::File {
+                        path,
+                        name: free,
+                        size,
+                    });
+                }
+                (Node::Folder { inside, .. }, _) => {
+                    taken.insert(free.to_lowercase());
+                    steps.push(Step::Make(free));
+                    plan_upload(storage, None, inside, job, steps, out).await?;
+                    steps.push(Step::Leave);
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

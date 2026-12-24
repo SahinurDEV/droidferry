@@ -41,7 +41,11 @@ struct Promise {
     promise: String,
     storage: String,
     id: String,
+    name: String,
     path: PathBuf,
+    /// The path with the file's own name, when the receiver chose another
+    /// name because that one was taken.
+    twin: Option<PathBuf>,
 }
 
 type Done = RcBlock<dyn Fn(*mut NSError)>;
@@ -124,13 +128,17 @@ define_class!(
                 waiting.insert(last.to_string(), done.copy());
                 last.to_string()
             });
+            let path = PathBuf::from(path.to_string());
+            let twin = path.with_file_name(safe_local_name(&item.name));
             let _ = self.ivars().emit(
                 "file-promised",
                 Promise {
                     promise,
                     storage: item.storage,
                     id: item.id,
-                    path: path.to_string().into(),
+                    name: item.name,
+                    twin: (twin != path && twin.exists()).then_some(twin),
+                    path,
                 },
             );
         }

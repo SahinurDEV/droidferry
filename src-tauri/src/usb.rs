@@ -1,9 +1,16 @@
 //! A look at everything on USB, to explain why a phone does not show up.
 
 use std::fmt::Write;
+use std::sync::Mutex;
 
 use mtp_rs::MtpDevice;
-use nusb::{DeviceInfo, MaybeFuture};
+use nusb::descriptors::TransferType;
+use nusb::transfer::Direction;
+use nusb::{DeviceId, DeviceInfo, MaybeFuture};
+
+/// Apple's USB vendor id. iPhones show their photos in a way that looks like
+/// file transfer, but they are not what DroidFerry is for.
+pub const APPLE: u16 = 0x05ac;
 
 /// USB vendor ids of companies whose Android phones are common. An unknown
 /// maker is only a phone that DroidFerry cannot point out while it charges;
@@ -46,6 +53,75 @@ fn looks_like_phone(vendor: u16, interfaces: &Interfaces) -> bool {
     // Some phone makers also sell keyboards (3), printers (7), drives (8) and hubs (9).
     let other = interfaces.iter().any(|i| matches!(i.0, 3 | 7 | 8 | 9));
     debugging || (PHONE_MAKERS.contains(&vendor) && !other)
+}
+
+/// An interface as the device itself describes it.
+struct Described {
+    configuration: u8,
+    ids: (u8, u8, u8),
+    /// One bulk endpoint each way and one for events: what file transfer uses.
+    three_endpoints: bool,
+}
+
+impl Described {
+    fn offers_files(&self) -> bool {
+        // Still-image class, or the vendor class that older Android uses.
+        self.three_endpoints && matches!(self.ids, (6, 1, 1) | (0xff, 0xff, 0))
+    }
+}
+
+/// Read every configuration from the device, also one that the computer has
+/// not switched on. `None` if the device cannot be opened now.
+fn described(d: &DeviceInfo) -> Option<Vec<Described>> {
+    let device = d.open().wait().ok()?;
+    let mut all = Vec::new();
+    for config in device.configurations() {
+        for interface in config.interfaces() {
+            let Some(alt) = interface.alt_settings().next() else {
+                continue;
+            };
+            let has = |direction, kind| {
+                alt.endpoints()
+                    .any(|e| e.direction() == direction && e.transfer_type() == kind)
+            };
+            all.push(Described {
+                configuration: config.configuration_value(),
+                ids: (alt.class(), alt.subclass(), alt.protocol()),
+                three_endpoints: has(Direction::In, TransferType::Bulk)
+                    && has(Direction::Out, TransferType::Bulk)
+                    && has(Direction::In, TransferType::Interrupt),
+            });
+        }
+    }
+    Some(all)
+}
+
+/// Vendor and product ids of phones that offer their files although the
+/// computer does not show it. macOS leaves some phones without a configuration
+/// and then lists no interfaces for them, so they look as if they only charge.
+pub fn hidden_file_transfer() -> Vec<(u16, u16)> {
+    // What each plugged-in device turned out to be. Changing the USB mode on
+    // the phone plugs it in anew, with a new id.
+    static SEEN: Mutex<Vec<(DeviceId, bool)>> = Mutex::new(Vec::new());
+    let all = devices().unwrap_or_default();
+    let mut seen = SEEN.lock().unwrap();
+    seen.retain(|(id, _)| all.iter().any(|d| d.id() == *id));
+    let mut hidden = Vec::new();
+    for d in &all {
+        if d.vendor_id() == APPLE || !looks_like_phone(d.vendor_id(), &interfaces(d)) {
+            continue;
+        }
+        let known = seen.iter().find(|(id, _)| *id == d.id()).map(|s| s.1);
+        let offers = known.or_else(|| {
+            let offers = described(d)?.iter().any(Described::offers_files);
+            seen.push((d.id(), offers));
+            Some(offers)
+        });
+        if offers == Some(true) {
+            hidden.push((d.vendor_id(), d.product_id()));
+        }
+    }
+    hidden
 }
 
 fn devices() -> Result<Vec<DeviceInfo>, nusb::Error> {
@@ -101,10 +177,32 @@ pub fn report() -> String {
                     d.product_string().unwrap_or("?"),
                     d.class()
                 );
-                for (class, sub, protocol) in interfaces(&d) {
+                let shown = interfaces(&d);
+                for (class, sub, protocol) in &shown {
                     let _ = write!(out, " {class:02x}/{sub:02x}/{protocol:02x}");
                 }
                 out.push('\n');
+                // For what may be a phone, also what the device says itself.
+                if d.class() == 9 || !(shown.is_empty() || looks_like_phone(d.vendor_id(), &shown))
+                {
+                    continue;
+                }
+                match described(&d) {
+                    Some(all) => {
+                        let _ = write!(out, "  says itself:");
+                        for i in all {
+                            let (class, sub, protocol) = i.ids;
+                            let _ = write!(
+                                out,
+                                " [{}] {class:02x}/{sub:02x}/{protocol:02x}{}",
+                                i.configuration,
+                                if i.three_endpoints { "*" } else { "" }
+                            );
+                        }
+                        out.push('\n');
+                    }
+                    None => out.push_str("  could not be opened\n"),
+                }
             }
         }
         Err(e) => {
@@ -116,7 +214,24 @@ pub fn report() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::looks_like_phone;
+    use super::{looks_like_phone, Described};
+
+    #[test]
+    fn knows_which_interfaces_offer_files() {
+        let offers = |ids, three_endpoints| {
+            Described {
+                configuration: 1,
+                ids,
+                three_endpoints,
+            }
+            .offers_files()
+        };
+        assert!(offers((6, 1, 1), true)); // Android file transfer
+        assert!(offers((0xff, 0xff, 0), true)); // older Android
+        assert!(!offers((0xff, 0x42, 1), false)); // USB debugging
+        assert!(!offers((0xff, 0xff, 0), false)); // some other vendor interface
+        assert!(!offers((0xff, 0, 0), true)); // a modem port
+    }
 
     #[test]
     fn tells_charging_phones_from_other_devices() {

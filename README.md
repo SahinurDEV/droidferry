@@ -40,11 +40,25 @@ DroidFerry connects by itself. If the phone is only charging, DroidFerry says so
 
 - **Drop from anywhere.** Drag files or whole folders from Finder or the desktop onto a phone folder. Drop on empty space to use the open folder, or hold over a folder for a moment to open it.
 - **Drag back out.** Drag files or folders from the phone to the desktop, a Finder window, or an app that takes files.
-- **Big copies stay under control,** with progress, speed, cancel and a queue.
-- **Your files are safe.** Nothing is overwritten: if a name is taken, the copy becomes `photo (1).jpg`. A download that stops never leaves half a file under its real name.
+- **A list of copies.** Each copy has its own line with progress, speed and time left. Cancel one and the others go on.
+- **Copies carry on where they stopped.** Copy a folder again and only what is missing is copied. If the cable comes out, plug it in again and the copies go on by themselves. If a file fails, the others still go, and Retry sends only the ones that did not.
+- **Your files are safe.** Nothing is overwritten: a file with the same name and size is left alone, and a different file with the same name is copied as `photo (1).jpg`. A download that stops never leaves half a file under its real name.
 - **See what you have,** with photo thumbnails and previews, icons or a list, filter and sort.
 - **Tidy up the phone:** create, rename and delete.
 - **Feels at home,** with light and dark mode and Finder's shortcuts (⌘↑, ⌘↓, ⌘⌫).
+
+## Roadmap
+
+- [x] Drag files both ways
+- [x] A list of copies, with cancel for each one
+- [x] Copy again and only what is missing is copied
+- [x] Carry on by itself after the cable was out
+- [x] Retry the files that did not go
+- [x] Time left
+- [ ] Pause and resume the whole list
+- [ ] Carry on in the middle of a big file (phone to Mac)
+- [ ] Ask what to do when a name is taken: skip, keep both or replace
+- [ ] A notification when the copies are finished, and progress on the Dock icon
 
 ## Help
 
@@ -55,6 +69,8 @@ macOS runs a camera service, `ptpcamerad`, that takes phones for itself. The old
 ### The phone does not show up
 
 Unlock the phone, swipe down, tap the USB notification and choose **File transfer** (some phones say **MTP**). Most phones start in charging-only mode every time you plug them in. If there is no such notification, the cable probably only charges; try another one. If your Mac asks to allow the accessory, choose Allow.
+
+Tired of choosing it every time? In the phone's **Developer options**, set **Default USB configuration** to **File transfer**.
 
 Still nothing? Click **Phone not showing up?** in the app, copy the USB report, and [open an issue](https://github.com/SahinurDEV/droidferry/issues/new/choose).
 

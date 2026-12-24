@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use droidferry_lib::demo;
-use droidferry_lib::transfer::{download, upload, Failure, Job};
+use droidferry_lib::transfer::{download, upload, Failure, Job, Wanted};
 use mtp_rs::{CancelToken, MtpDevice, ObjectHandle, Storage};
 
 struct Bench {
@@ -39,6 +39,14 @@ async fn find(storage: &Storage, name: &str) -> ObjectHandle {
 
 fn quiet(_: &str, _: u64, _: u64) {}
 
+fn want(handle: ObjectHandle, path: impl Into<std::path::PathBuf>) -> Wanted {
+    Wanted {
+        handle,
+        path: path.into(),
+        twin: None,
+    }
+}
+
 fn bytes(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i * 31 % 251) as u8).collect()
 }
@@ -68,7 +76,7 @@ async fn downloads_a_folder_tree_and_reports_progress() {
     let trip = find(&b.storage, "Trip").await;
     download(
         &b.storage,
-        &[(trip, b.pc.path().join("Trip"))],
+        &[want(trip, b.pc.path().join("Trip"))],
         &Job {
             cancel: &cancel,
             report: &report,
@@ -112,7 +120,7 @@ async fn uploads_a_folder_tree() {
     let made = upload(&b.storage, ObjectHandle::ROOT, &[src], &job)
         .await
         .unwrap();
-    assert_eq!(made.len(), 1);
+    assert_eq!((made.made.len(), made.copied, made.skipped), (1, 3, 0));
     let album = b.phone.path().join("Album");
     assert_eq!(std::fs::read(album.join("inner/big.bin")).unwrap(), big);
     assert_eq!(listing(&album), ["a.txt", "empty.txt", "inner"]);
@@ -130,10 +138,15 @@ async fn nothing_is_ever_overwritten() {
     };
 
     let note = find(&b.storage, "note.txt").await;
-    let result = download(&b.storage, &[(note, local.clone())], &job).await;
-    assert!(matches!(result, Err(Failure::Local(_))), "{result:?}");
+    download(&b.storage, &[want(note, local.clone())], &job)
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&local).unwrap(), "computer");
-    assert_eq!(listing(b.pc.path()), ["Note.txt"]);
+    assert_eq!(
+        std::fs::read_to_string(b.pc.path().join("Note (1).txt")).unwrap(),
+        "phone"
+    );
+    std::fs::remove_file(b.pc.path().join("Note (1).txt")).unwrap();
 
     upload(&b.storage, ObjectHandle::ROOT, &[local], &job)
         .await
@@ -160,7 +173,7 @@ async fn a_cancelled_copy_leaves_nothing_behind() {
     let big = find(&b.storage, "big.bin").await;
     let result = download(
         &b.storage,
-        &[(big, b.pc.path().join("big.bin"))],
+        &[want(big, b.pc.path().join("big.bin"))],
         &Job {
             cancel: &cancel,
             report: &report,
@@ -213,7 +226,7 @@ async fn downloads_keep_the_modification_date() {
     let old = find(&b.storage, "old.txt").await;
     download(
         &b.storage,
-        &[(old, b.pc.path().join("old.txt"))],
+        &[want(old, b.pc.path().join("old.txt"))],
         &Job {
             cancel: &cancel,
             report: &quiet,
@@ -243,4 +256,89 @@ async fn the_demo_phone_opens() {
         .unwrap()
         .iter()
         .any(|o| o.filename == "DCIM"));
+}
+
+/// A copy that was cut short is made again: only what is missing is copied.
+#[tokio::test]
+async fn copying_again_only_copies_what_is_missing() {
+    let b = bench(|p| {
+        std::fs::create_dir_all(p.join("Trip/Day 1")).unwrap();
+        std::fs::write(p.join("Trip/a.txt"), "a").unwrap();
+        std::fs::write(p.join("Trip/Day 1/b.txt"), "bb").unwrap();
+        std::fs::write(p.join("Trip/Day 1/c.txt"), "ccc").unwrap();
+    })
+    .await;
+    let cancel = CancelToken::new();
+    let job = Job {
+        cancel: &cancel,
+        report: &quiet,
+    };
+    let trip = find(&b.storage, "Trip").await;
+    let local = b.pc.path().join("Trip");
+    let first = download(&b.storage, &[want(trip, &local)], &job)
+        .await
+        .unwrap();
+    assert_eq!((first.copied, first.skipped), (3, 0));
+
+    // One file is gone, and one is not the phone's file.
+    std::fs::remove_file(local.join("Day 1/b.txt")).unwrap();
+    std::fs::write(local.join("Day 1/c.txt"), "mine!").unwrap();
+    // The Mac offers another name when the first is taken.
+    let again = Wanted {
+        handle: trip,
+        path: b.pc.path().join("Trip 2"),
+        twin: Some(local.clone()),
+    };
+    let second = download(&b.storage, &[again], &job).await.unwrap();
+    assert_eq!((second.copied, second.skipped), (2, 1));
+    assert_eq!(listing(b.pc.path()), ["Trip"]);
+    assert_eq!(
+        listing(&local.join("Day 1")),
+        ["b.txt", "c (1).txt", "c.txt"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(local.join("Day 1/c.txt")).unwrap(),
+        "mine!"
+    );
+
+    // The same the other way: the phone gets what it does not have yet.
+    std::fs::write(local.join("new.txt"), "new").unwrap();
+    std::fs::create_dir(local.join("More")).unwrap();
+    std::fs::write(local.join("More/d.txt"), "d").unwrap();
+    let up = upload(&b.storage, ObjectHandle::ROOT, &[local], &job)
+        .await
+        .unwrap();
+    // a.txt, b.txt and the phone's own c.txt (now "c (1).txt") are there.
+    assert_eq!((up.copied, up.skipped, up.made.len()), (4, 2, 1));
+    assert_eq!(listing(b.phone.path()), ["Trip"]);
+    let day = b.phone.path().join("Trip/Day 1");
+    assert_eq!(listing(&day), ["b.txt", "c (1).txt", "c (2).txt", "c.txt"]);
+    assert_eq!(
+        std::fs::read_to_string(day.join("c (2).txt")).unwrap(),
+        "mine!"
+    );
+    assert_eq!(std::fs::read_to_string(day.join("c.txt")).unwrap(), "ccc");
+    assert_eq!(
+        std::fs::read_to_string(b.phone.path().join("Trip/More/d.txt")).unwrap(),
+        "d"
+    );
+}
+
+#[tokio::test]
+async fn one_bad_file_does_not_stop_the_others() {
+    let b = bench(|_| {}).await;
+    let good = b.pc.path().join("good.txt");
+    std::fs::write(&good, "good").unwrap();
+    let cancel = CancelToken::new();
+    let job = Job {
+        cancel: &cancel,
+        report: &quiet,
+    };
+    let paths = [b.pc.path().join("missing.txt"), good];
+    let out = upload(&b.storage, ObjectHandle::ROOT, &paths, &job)
+        .await
+        .unwrap();
+    assert_eq!((out.copied, out.failed.len()), (1, 1));
+    assert_eq!(out.failed[0].0, "missing.txt");
+    assert_eq!(listing(b.phone.path()), ["good.txt"]);
 }
