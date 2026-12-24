@@ -12,7 +12,7 @@
 
 ### [Download for Mac](https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg)
 
-macOS 12 or newer, Apple Silicon and Intel
+One download for every Mac: Apple Silicon and Intel, macOS 10.15 Catalina or newer
 
 </div>
 
@@ -57,6 +57,10 @@ macOS runs a camera service, `ptpcamerad`, that takes phones for itself. The old
 ### The phone does not show up
 
 Try another cable or USB port, unlock the phone, and check that **File transfer** is chosen, not charging only.
+
+### The window is empty or looks broken on an old macOS
+
+DroidFerry draws its window with the Safari engine that is on your Mac. On macOS 10.15, 11 and 12, install the latest Safari from Software Update; DroidFerry needs version 15.4 or newer.
 
 ### Known limits
 

@@ -11,6 +11,8 @@ Bug reports, phone reports and pull requests are all welcome.
 - `src-tauri/src/demo.rs`: the demo phone, a virtual MTP device.
 - `src-tauri/tests/`: tests that copy files over MTP to and from a virtual phone.
 
+To start with the demo phone already open, run `npm run dev -- -- -- --demo`.
+
 ## Before you open a pull request
 
 ```sh

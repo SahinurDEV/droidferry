@@ -108,6 +108,12 @@ impl App {
     }
 }
 
+/// `--demo` on the command line opens the demo phone at once.
+#[tauri::command]
+fn wants_demo() -> bool {
+    std::env::args().any(|arg| arg == "--demo")
+}
+
 #[derive(Serialize)]
 struct FoundPhone {
     id: String,
@@ -562,6 +568,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
+            wants_demo,
             find_phones,
             connect,
             phone_info,

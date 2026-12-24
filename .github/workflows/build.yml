@@ -31,6 +31,12 @@ jobs:
           node-version: 24
       - run: rustup toolchain install stable --profile minimal --component clippy
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: mac-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - run: npm test -- --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -55,7 +61,7 @@ jobs:
           cp -R "$volume/DroidFerry.app" /Applications/
           codesign --verify --deep --strict /Applications/DroidFerry.app
           lipo /Applications/DroidFerry.app/Contents/MacOS/* -verify_arch arm64 x86_64
-          open /Applications/DroidFerry.app && sleep 10
+          open /Applications/DroidFerry.app --args --demo && sleep 12
           pgrep -lf /Applications/DroidFerry.app
           screencapture -x shots/app.png
       - uses: actions/upload-artifact@v7

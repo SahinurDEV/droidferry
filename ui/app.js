@@ -644,5 +644,6 @@ window.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) 
 (async () => {
   saveTo = recall("saveTo", "") || (await invoke("default_folder")) || "";
   drawSaveTo();
+  if (await invoke("wants_demo")) await connect(null);
   lookForPhones();
 })();

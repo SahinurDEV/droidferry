@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-First public release, for macOS 12 or newer on Apple Silicon and Intel.
+First public release, for Apple Silicon and Intel Macs with macOS 10.15 or newer.
 
 **Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications. The app is not signed with a paid Apple certificate, so macOS blocks it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
 
