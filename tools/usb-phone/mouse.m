@@ -14,7 +14,10 @@ int main(int argc, char **argv) {
   if (argc > 5) {
     double x2 = atof(argv[4]), y2 = atof(argv[5]);
     usleep(300000);
-    for (int i = 1; i <= 40; i++) post(kCGEventLeftMouseDragged, x + (x2 - x) * i / 40, y + (y2 - y) * i / 40);
+    // Sideways first, then up or down, so that the way there does not cross
+    // other folders: holding files over a folder opens it.
+    for (int i = 1; i <= 25; i++) post(kCGEventLeftMouseDragged, x + (x2 - x) * i / 25, y);
+    for (int i = 1; i <= 15; i++) post(kCGEventLeftMouseDragged, x2, y + (y2 - y) * i / 15);
     usleep(600000);
     if (argc > 6) system(argv[6]); // for a screenshot while the files are held
     post(kCGEventLeftMouseDragged, x2, y2); x = x2; y = y2;
