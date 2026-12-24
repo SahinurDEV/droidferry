@@ -8,67 +8,46 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main>
-    <section class="pane" id="phone" aria-label="Phone">
-      <header>
-        <h1 id="phone-name">Phone</h1>
-        <select id="storage" aria-label="Phone storage" hidden></select>
-        <span class="free" id="free"></span>
-        <button class="quiet" id="disconnect" hidden>Disconnect</button>
-      </header>
-      <div class="bar" hidden>
-        <nav class="crumbs" aria-label="Phone folder"></nav>
-        <input type="search" placeholder="Filter this folder" aria-label="Filter phone files">
-      </div>
-      <div class="tools" hidden>
-        <button data-do="refresh">Refresh</button>
-        <button data-do="folder">New folder</button>
-        <button data-do="rename">Rename</button>
-        <button data-do="delete">Delete</button>
-        <label><input type="checkbox" data-do="hidden"> Show hidden</label>
-      </div>
-      <div class="files" role="listbox" aria-multiselectable="true" aria-label="Files on the phone" tabindex="0" hidden></div>
-      <div class="welcome" id="welcome">
-        <img src="icon.svg" alt="" width="88" height="88">
-        <h2>Plug in your Android phone</h2>
-        <ol>
-          <li>Connect it with a USB cable that carries data.</li>
-          <li>Unlock the phone.</li>
-          <li>Open its USB notification and choose <b>File transfer</b>.</li>
-        </ol>
-        <div id="found"></div>
-        <div class="problem" id="connect-problem" role="alert" hidden></div>
-        <button class="quiet" id="demo">No phone nearby? Open the demo phone</button>
-      </div>
-      <footer></footer>
-    </section>
+  <section id="welcome">
+    <img src="icon.svg" alt="" width="96" height="96">
+    <h1>Plug in your Android phone</h1>
+    <ol>
+      <li>Connect it with a USB cable that carries data.</li>
+      <li>Unlock the phone.</li>
+      <li>Open its USB notification and choose <b>File transfer</b>.</li>
+    </ol>
+    <div id="found"></div>
+    <div id="problem" role="alert" hidden></div>
+    <button class="quiet" id="demo">No phone nearby? Open the demo phone</button>
+  </section>
 
-    <div class="crossing">
-      <button id="to-computer" disabled title="Copy the selected phone files to the computer folder">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span>Copy to computer</span>
-      </button>
-      <button id="to-phone" disabled title="Copy the selected computer files to the phone folder">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 6l-6 6 6 6"/></svg><span>Copy to phone</span>
-      </button>
+  <main hidden>
+    <header>
+      <h1 id="phone-name"></h1>
+      <select id="storage" aria-label="Phone storage"></select>
+      <span id="free"></span>
+      <button class="quiet" id="disconnect">Disconnect</button>
+    </header>
+    <div class="bar">
+      <button id="up" aria-label="Go up one folder" title="Go up one folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 12l6-6 6 6"/></svg></button>
+      <nav id="crumbs" aria-label="Current folder"></nav>
+      <input id="filter" type="search" placeholder="Filter this folder" aria-label="Filter this folder">
+      <button id="view"></button>
     </div>
-
-    <section class="pane" id="computer" aria-label="Computer">
-      <header>
-        <h1>This computer</h1>
-        <select id="places" aria-label="Go to a folder"></select>
-      </header>
-      <div class="bar">
-        <nav class="crumbs" aria-label="Computer folder"></nav>
-        <input type="search" placeholder="Filter this folder" aria-label="Filter computer files">
-      </div>
-      <div class="tools">
-        <button data-do="refresh">Refresh</button>
-        <button data-do="folder">New folder</button>
-        <label><input type="checkbox" data-do="hidden"> Show hidden</label>
-      </div>
-      <div class="files" role="listbox" aria-multiselectable="true" aria-label="Files on this computer" tabindex="0"></div>
-      <footer></footer>
-    </section>
+    <div class="bar">
+      <button id="add">Add files…</button>
+      <button id="new">New folder</button>
+      <button id="rename">Rename</button>
+      <button id="delete">Delete</button>
+      <button id="refresh">Refresh</button>
+      <label><input id="hidden" type="checkbox"> Show hidden</label>
+    </div>
+    <div id="files" role="listbox" aria-multiselectable="true" aria-label="Files on the phone" tabindex="0"></div>
+    <footer>
+      <span id="status"></span>
+      <button class="quiet" id="where" title="Choose another folder for files from the phone">Change folder</button>
+      <button class="main" id="save"></button>
+    </footer>
   </main>
 
   <section id="dock" aria-label="Copying" hidden>
@@ -82,8 +61,8 @@
     </div>
   </section>
 
-  <div id="notice" role="status" hidden></div>
-  <div id="ghost" hidden></div>
+  <div id="dropping" hidden></div>
+  <div id="notice" role="status" hidden><span></span><button hidden></button></div>
 
   <dialog id="ask">
     <form method="dialog">
@@ -91,7 +70,7 @@
       <menu><button value="no" type="button">Cancel</button><button value="yes" class="main"></button></menu>
     </form>
   </dialog>
-  <dialog id="preview"><figure><img alt=""><figcaption></figcaption></figure><button aria-label="Close preview">Close</button></dialog>
+  <dialog id="preview"><figure><img alt=""><figcaption></figcaption></figure><button>Close</button></dialog>
 
   <script src="app.js"></script>
 </body>

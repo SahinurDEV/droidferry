@@ -7,7 +7,7 @@ pub mod transfer;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use mtp_rs::{
@@ -16,6 +16,7 @@ use mtp_rs::{
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::State;
+use tauri_plugin_dialog::DialogExt;
 
 use transfer::{Failure, Job};
 
@@ -224,7 +225,7 @@ async fn take_over_phone() -> Answer<()> {
 
 #[derive(Serialize)]
 struct Item {
-    /// Phone: the object handle. Computer: the full path.
+    /// The object handle.
     id: String,
     name: String,
     folder: bool,
@@ -271,112 +272,38 @@ async fn list_phone(app: State<'_, App>, storage: String, folder: String) -> Ans
         .collect())
 }
 
-#[derive(Serialize)]
-struct LocalFolder {
-    path: String,
-    parent: Option<String>,
-    items: Vec<Item>,
-}
-
-fn local_problem(path: &Path, e: std::io::Error) -> Problem {
-    Problem::new("local", format!("{}: {e}", path.display()))
+/// The folder for files from the phone, until the user picks another one.
+#[tauri::command]
+fn default_folder() -> Option<PathBuf> {
+    dirs::download_dir().or_else(dirs::home_dir)
 }
 
 #[tauri::command]
-async fn list_local(path: String) -> Answer<LocalFolder> {
-    let path = PathBuf::from(path);
-    let mut items = Vec::new();
-    for entry in std::fs::read_dir(&path).map_err(|e| local_problem(&path, e))? {
-        let Ok(entry) = entry else { continue };
-        // Follows links; one that points nowhere is left out.
-        let Ok(meta) = std::fs::metadata(entry.path()) else {
-            continue;
-        };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        #[cfg(windows)]
-        let hidden = {
-            use std::os::windows::fs::MetadataExt;
-            const FILE_ATTRIBUTE_HIDDEN: u32 = 2;
-            meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
-        };
-        #[cfg(not(windows))]
-        let hidden = false;
-        items.push(Item {
-            id: entry.path().to_string_lossy().into_owned(),
-            folder: meta.is_dir(),
-            hidden: hidden || name.starts_with('.'),
-            size: meta.len(),
-            modified: meta.modified().ok().and_then(|t| {
-                let secs = t.duration_since(UNIX_EPOCH).ok()?.as_secs();
-                Some(chrono::DateTime::from_timestamp(secs as i64, 0)?.to_rfc3339())
-            }),
-            name,
-        });
-    }
-    Ok(LocalFolder {
-        parent: path.parent().map(|p| p.to_string_lossy().into_owned()),
-        path: path.to_string_lossy().into_owned(),
-        items,
-    })
-}
-
-#[derive(Serialize)]
-struct Place {
-    name: String,
-    path: String,
+async fn choose_folder(window: tauri::WebviewWindow) -> Option<PathBuf> {
+    let dialog = window.dialog().file().set_parent(&window);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder());
+    picked.await.ok()??.into_path().ok()
 }
 
 #[tauri::command]
-fn places() -> Vec<Place> {
-    let known = [
-        ("Downloads", dirs::download_dir()),
-        ("Desktop", dirs::desktop_dir()),
-        ("Documents", dirs::document_dir()),
-        ("Pictures", dirs::picture_dir()),
-        ("Videos", dirs::video_dir()),
-        ("Music", dirs::audio_dir()),
-        ("Home", dirs::home_dir()),
-    ];
-    let mut places: Vec<Place> = known
+async fn choose_files(window: tauri::WebviewWindow) -> Vec<PathBuf> {
+    let dialog = window.dialog().file().set_parent(&window);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_files());
+    let files = picked.await.ok().flatten().unwrap_or_default();
+    files
         .into_iter()
-        .filter_map(|(name, path)| Some((name.to_owned(), path?)))
-        .chain(drives())
-        .filter(|(_, path)| path.is_dir())
-        .map(|(name, path)| Place {
-            name,
-            path: path.to_string_lossy().into_owned(),
-        })
-        .collect();
-    if places.is_empty() {
-        places.push(Place {
-            name: "/".into(),
-            path: "/".into(),
-        });
+        .filter_map(|f| f.into_path().ok())
+        .collect()
+}
+
+/// Folders only: opening a file here could run a program.
+#[tauri::command]
+fn show_folder(path: PathBuf) -> Answer<()> {
+    if !path.is_dir() {
+        return Err(Problem::new("local", "That folder no longer exists."));
     }
-    places
-}
-
-#[cfg(windows)]
-fn drives() -> Vec<(String, PathBuf)> {
-    ('A'..='Z')
-        .map(|c| (format!("Drive {c}:"), PathBuf::from(format!("{c}:\\"))))
-        .collect()
-}
-
-#[cfg(not(windows))]
-fn drives() -> Vec<(String, PathBuf)> {
-    // External disks and memory cards.
-    let mounts = if cfg!(target_os = "macos") {
-        "/Volumes"
-    } else {
-        "/media"
-    };
-    std::fs::read_dir(mounts)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
-        .collect()
+    tauri_plugin_opener::open_path(path, None::<&str>)
+        .map_err(|e| Problem::new("local", e.to_string()))
 }
 
 fn check_name(name: &str) -> Answer<&str> {
@@ -402,12 +329,6 @@ async fn new_phone_folder(
     let parent = transfer::parent_of(ObjectHandle(parse(&folder)?));
     free_name(&storage, parent, name, None).await?;
     Ok(storage.create_folder(parent, name).await?.0.to_string())
-}
-
-#[tauri::command]
-async fn new_local_folder(folder: String, name: String) -> Answer<()> {
-    let path = PathBuf::from(folder).join(check_name(&name)?);
-    std::fs::create_dir(&path).map_err(|e| local_problem(&path, e))
 }
 
 #[tauri::command]
@@ -521,19 +442,6 @@ async fn preview_phone(app: State<'_, App>, storage: String, id: String) -> Answ
     Ok(data_url(mime, &storage.download_to_vec(handle).await?))
 }
 
-#[tauri::command]
-async fn preview_local(path: String) -> Answer<String> {
-    let path = PathBuf::from(path);
-    let size = std::fs::metadata(&path)
-        .map_err(|e| local_problem(&path, e))?
-        .len();
-    let mime = previewable(&path.to_string_lossy(), size)?;
-    Ok(data_url(
-        mime,
-        &std::fs::read(&path).map_err(|e| local_problem(&path, e))?,
-    ))
-}
-
 #[derive(Clone, Serialize)]
 struct Progress {
     file: String,
@@ -616,7 +524,7 @@ async fn copy_to_phone(
     folder: String,
     paths: Vec<PathBuf>,
     progress: Channel<Progress>,
-) -> Answer<usize> {
+) -> Answer<Vec<String>> {
     let running = Registered::new(&app, transfer);
     let storage = app.storage(&storage).await?;
     let folder = ObjectHandle(parse(&folder)?);
@@ -624,9 +532,8 @@ async fn copy_to_phone(
         cancel: &running.cancel,
         report: &reporter(progress),
     };
-    Ok(transfer::upload(&storage, folder, &paths, &job)
-        .await?
-        .len())
+    let made = transfer::upload(&storage, folder, &paths, &job).await?;
+    Ok(made.iter().map(|h| h.0.to_string()).collect())
 }
 
 #[tauri::command]
@@ -638,6 +545,7 @@ fn cancel_transfer(app: State<'_, App>, transfer: String) {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             find_phones,
@@ -646,18 +554,18 @@ pub fn run() {
             disconnect,
             take_over_phone,
             list_phone,
-            list_local,
-            places,
             new_phone_folder,
-            new_local_folder,
             rename_on_phone,
             delete_on_phone,
             thumbnail,
             preview_phone,
-            preview_local,
             copy_to_computer,
             copy_to_phone,
             cancel_transfer,
+            default_folder,
+            choose_folder,
+            choose_files,
+            show_folder,
         ])
         .run(tauri::generate_context!())
         .expect("DroidFerry could not start");

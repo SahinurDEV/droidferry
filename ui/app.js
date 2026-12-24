@@ -49,14 +49,26 @@ const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base"
 const count = (n, one = "item") => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 let noticeTimer;
-function notice(text) {
+/** `action` is an optional [label, function] for a button. */
+function notice(text, action) {
   const box = $("#notice");
-  box.textContent = text;
+  $("span", box).textContent = text;
+  const button = $("button", box);
+  button.hidden = !action;
+  if (action) [button.textContent, button.onclick] = action;
   box.hidden = false;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => (box.hidden = true), 6000);
+  noticeTimer = setTimeout(() => (box.hidden = true), 7000);
 }
 const messageOf = (e) => (e && e.message) || String(e);
+const complain = (e) => notice(messageOf(e));
+
+function recall(key, otherwise) {
+  try { return localStorage.getItem(key) ?? otherwise; } catch { return otherwise; }
+}
+function remember(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* only a convenience */ }
+}
 
 /** Ask for a name (when `value` is given) or a yes. Resolves to null on cancel. */
 function ask({ title, text = "", value, yes, danger = false }) {
@@ -87,401 +99,299 @@ function ask({ title, text = "", value, yes, danger = false }) {
   });
 }
 
-class Pane {
-  constructor(root) {
-    this.root = root;
-    this.list = $(".files", root);
-    this.items = [];
-    this.shown = [];
-    this.selected = new Set();
-    this.cursor = -1;
-    this.anchor = 0;
-    this.sort = { key: "name", up: true };
-    this.loads = 0;
-    this.filter = $("input[type=search]", root);
-    this.filter.oninput = () => this.draw();
-    this.hidden = $("[data-do=hidden]", root);
-    this.hidden.onchange = () => this.draw();
-    $("[data-do=refresh]", root).onclick = () => this.load();
-    $("[data-do=folder]", root).onclick = () => this.newFolder();
-    this.list.onkeydown = (e) => this.key(e);
-    this.list.onpointerdown = (e) => this.press(e);
-    this.list.ondblclick = (e) => {
-      const i = this.rowAt(e);
-      if (i >= 0) this.open(this.shown[i]);
-    };
+// ---- The open folder ----
+
+const list = $("#files");
+let phone = null; // what "connect" answered
+let phoneId = null; // null for the demo phone
+let storage = "";
+let trail = []; // [{ id, name }] below the storage root
+let items = [];
+let shown = [];
+let selected = new Set();
+let cursor = -1;
+let anchor = 0;
+let sort = { key: "name", up: true };
+let view = recall("view", "grid");
+let loads = 0;
+
+const here = () => trail.at(-1)?.id ?? "0";
+const store = () => phone?.storages.find((s) => s.id === storage);
+const hereName = () => trail.at(-1)?.name ?? store()?.name ?? "";
+const canReceive = () => !!phone?.can_upload && !!store()?.writable;
+const chosen = () => shown.filter((i) => selected.has(i.id));
+
+/** Reload the folder. Answers that arrive after a newer request are dropped. */
+async function load({ quiet = false, select } = {}) {
+  const mine = ++loads;
+  drawCrumbs();
+  if (!quiet) list.replaceChildren(el("p", { className: "empty", textContent: "Loading…" }));
+  let problem;
+  try {
+    const answer = await invoke("list_phone", { storage, folder: here() });
+    if (mine !== loads) return;
+    items = answer;
+  } catch (e) {
+    if (mine !== loads) return;
+    if (e.code === "gone") return lost(e);
+    items = [];
+    problem = messageOf(e);
   }
-
-  rowAt(e) {
-    const row = e.target.closest?.(".row");
-    return row && this.list.contains(row) ? Number(row.dataset.i) : -1;
-  }
-
-  /** Reload the folder. Answers that arrive after a newer request are dropped. */
-  async load({ quiet = false } = {}) {
-    const mine = ++this.loads;
-    if (!quiet) this.list.replaceChildren(el("p", { className: "empty", textContent: "Loading…" }));
-    try {
-      const items = await this.fetch();
-      if (mine !== this.loads) return;
-      this.items = items;
-      this.draw();
-    } catch (e) {
-      if (mine !== this.loads) return;
-      this.items = [];
-      this.draw(messageOf(e));
-      this.failed?.(e);
-    }
-  }
-
-  draw(problem) {
-    const want = this.filter.value.trim().toLowerCase();
-    const { key, up } = this.sort;
-    const order = (a, b) => (key === "size" ? a.size - b.size : key === "date" ? a.time - b.time : 0) || byName.compare(a.name, b.name);
-    for (const i of this.items) i.time ??= i.modified ? Date.parse(i.modified) : 0;
-    this.shown = this.items
-      .filter((i) => (this.hidden.checked || !i.hidden) && i.name.toLowerCase().includes(want))
-      .sort((a, b) => b.folder - a.folder || (up ? order(a, b) : order(b, a)));
-    const ids = new Set(this.shown.map((i) => i.id));
-    this.selected = new Set([...this.selected].filter((id) => ids.has(id)));
-    this.cursor = Math.min(this.cursor, this.shown.length - 1);
-
-    const head = (label, k) =>
-      el("button", {
-        className: k,
-        tabIndex: -1,
-        textContent: label + (key === k ? (up ? " ↑" : " ↓") : ""),
-        onclick: () => { this.sort = { key: k, up: key === k ? !up : k === "name" }; this.draw(); },
-      });
-    const rows = this.shown.map((item, i) => this.row(item, i));
-    const empty = problem || (want ? "Nothing here matches the filter." : "This folder is empty.");
-    this.list.replaceChildren(
-      el("div", { className: "heads" }, head("Name", "name"), head("Size", "size"), head("Modified", "date")),
-      ...(rows.length ? rows : [el("p", { className: "empty", textContent: empty })]),
-    );
-    this.mark();
-  }
-
-  row(item, i) {
-    const kind = kindOf(item);
-    const pic = el("span", { className: "icon" }, icon(kind));
-    const row = el("div", { className: `row ${kind}`, title: item.name },
-      pic,
-      el("span", { className: "name", textContent: item.name }),
-      el("span", { className: "size", textContent: item.folder ? "" : bytes(item.size) }),
-      el("span", { className: "date", textContent: item.time ? dates.format(item.time) : "" }));
-    row.dataset.i = i;
-    row.id = `${this.root.id}-${i}`;
-    row.setAttribute("role", "option");
-    if (kind === "image") this.picture?.(item, pic);
-    return row;
-  }
-
-  mark() {
-    for (const row of this.list.querySelectorAll(".row")) {
-      const i = Number(row.dataset.i);
-      const on = this.selected.has(this.shown[i].id);
-      row.classList.toggle("on", on);
-      row.classList.toggle("at", i === this.cursor);
-      row.setAttribute("aria-selected", on);
-    }
-    if (this.cursor >= 0) this.list.setAttribute("aria-activedescendant", `${this.root.id}-${this.cursor}`);
-    else this.list.removeAttribute("aria-activedescendant");
-    const chosen = this.chosen();
-    const size = chosen.reduce((n, i) => n + (i.folder ? 0 : i.size), 0);
-    $("footer", this.root).textContent = chosen.length
-      ? `${chosen.length} of ${count(this.shown.length)} selected${size ? `, ${bytes(size)}` : ""}`
-      : count(this.shown.length);
-    updateButtons();
-  }
-
-  chosen() { return this.shown.filter((i) => this.selected.has(i.id)); }
-
-  pick(i, { add = false, range = false } = {}) {
-    if (!add) this.selected.clear();
-    if (range) {
-      const [a, b] = [Math.min(this.anchor, i), Math.max(this.anchor, i)];
-      for (const item of this.shown.slice(a, b + 1)) this.selected.add(item.id);
-    } else {
-      const { id } = this.shown[i];
-      if (add && this.selected.has(id)) this.selected.delete(id);
-      else this.selected.add(id);
-      this.anchor = i;
-    }
-    this.cursor = i;
-    this.mark();
-  }
-
-  press(e) {
-    if (e.button !== 0 || e.target.closest(".heads")) return;
-    const i = this.rowAt(e);
-    if (i < 0) { this.selected.clear(); this.mark(); return; }
-    const add = e.ctrlKey || e.metaKey;
-    const wasOn = this.selected.has(this.shown[i].id);
-    if (add || e.shiftKey || !wasOn) this.pick(i, { add, range: e.shiftKey });
-    else { this.cursor = i; this.mark(); }
-    // Pressing on a selection may start a drag, so narrow it only on release.
-    drag(e, this, () => { if (wasOn && !add && !e.shiftKey) this.pick(i); });
-  }
-
-  key(e) {
-    const last = this.shown.length - 1;
-    const go = (i) => {
-      if (last < 0) return;
-      this.pick(Math.max(0, Math.min(last, i)), { range: e.shiftKey });
-      this.list.children[this.cursor + 1]?.scrollIntoView({ block: "nearest" });
-    };
-    const ctrl = e.ctrlKey || e.metaKey;
-    const act = {
-      ArrowDown: () => go(this.cursor + 1),
-      ArrowUp: () => go(this.cursor - 1),
-      Home: () => go(0),
-      End: () => go(last),
-      Enter: () => this.shown[this.cursor] && this.open(this.shown[this.cursor]),
-      Backspace: () => this.up(),
-      Escape: () => { this.selected.clear(); this.mark(); },
-      F5: () => this.load(),
-      F2: () => this.rename?.(),
-      Delete: () => this.remove?.(),
-      " ": () => this.cursor >= 0 && this.pick(this.cursor, { add: true }),
-      a: ctrl && (() => { this.selected = new Set(this.shown.map((i) => i.id)); this.mark(); }),
-    }[e.key];
-    if (!act || e.target !== this.list) return;
-    e.preventDefault();
-    act();
-  }
-
-  enter() {
-    this.filter.value = "";
-    this.selected.clear();
-    this.cursor = -1;
-    return this.load();
-  }
-
-  async open(item) {
-    if (item.folder) return this.into(item);
-    if (!PREVIEW.test(item.name)) return notice("Only pictures can be previewed. Copy the file to open it.");
-    try {
-      const src = await this.preview(item);
-      const box = $("#preview");
-      $("img", box).src = src;
-      $("img", box).alt = item.name;
-      $("figcaption", box).textContent = `${item.name}, ${bytes(item.size)}`;
-      if (!box.open) box.showModal();
-    } catch (e) { notice(messageOf(e)); }
-  }
-
-  async newFolder() {
-    const name = await ask({ title: "New folder", value: "New folder", yes: "Create folder" });
-    if (name === null) return;
-    try { await this.create(name); await this.load({ quiet: true }); } catch (e) { notice(messageOf(e)); }
-  }
-
-  crumbs(parts) {
-    const nav = $(".crumbs", this.root);
-    nav.replaceChildren(...parts.flatMap(([name, go], i) => [
-      ...(i ? [el("span", { textContent: "›" })] : []),
-      el("button", { textContent: name, onclick: go }),
-    ]));
-    nav.scrollLeft = nav.scrollWidth;
-  }
+  if (select) selected = new Set(select);
+  draw(problem);
+  if (select) list.querySelector(".item.on")?.scrollIntoView({ block: "nearest" });
 }
 
-class PhonePane extends Pane {
-  constructor(root) {
-    super(root);
-    this.info = null;
-    this.trail = [];
-    this.pictures = new Map();
-    this.queue = [];
-    this.watch = new IntersectionObserver((seen) => {
-      for (const s of seen) if (s.isIntersecting) { this.watch.unobserve(s.target); this.queue.unshift(s.target); }
-      this.drawPictures();
-    }, { root: this.list, rootMargin: "80px" });
-    $("[data-do=rename]", root).onclick = () => this.rename();
-    $("[data-do=delete]", root).onclick = () => this.remove();
-    $("#storage").onchange = (e) => this.useStorage(e.target.value);
-  }
+function enter() {
+  $("#filter").value = "";
+  selected.clear();
+  cursor = -1;
+  return load();
+}
+function into(item) { trail.push({ id: item.id, name: item.name }); return enter(); }
+function up() { if (trail.pop()) enter(); }
 
-  get folder() { return this.trail.at(-1)?.id ?? "0"; }
-  get store() { return this.info?.storages.find((s) => s.id === this.storage); }
-
-  show(info) {
-    this.info = info;
-    const on = !!info;
-    for (const q of [".bar", ".tools", ".files"]) $(q, this.root).hidden = !on;
-    $("#welcome").hidden = on;
-    $("#disconnect").hidden = !on;
-    $("#phone-name").textContent = on ? info.name : "Phone";
-    $("#storage").hidden = !on || info.storages.length < 2;
-    $("#free").textContent = "";
-    this.pictures.clear();
-    this.queue = [];
-    if (!on) {
-      this.loads++;
-      this.items = this.shown = [];
-      this.selected.clear();
-      this.cursor = -1;
-      $("footer", this.root).textContent = "";
-      return updateButtons();
-    }
-    $("[data-do=folder]", this.root).hidden = !info.can_create_folder;
-    $("[data-do=rename]", this.root).hidden = !info.can_rename;
-    $("[data-do=delete]", this.root).hidden = !info.can_delete;
-    $("#storage").replaceChildren(...info.storages.map((s) => el("option", { value: s.id, textContent: s.name })));
-    this.useStorage(info.storages[0].id);
-  }
-
-  useStorage(id) {
-    this.storage = id;
-    this.trail = [];
-    this.space();
-    this.list.focus();
-    return this.enter();
-  }
-
-  space() {
-    const s = this.store;
-    $("#free").textContent = s?.total ? `${bytes(s.free)} free of ${bytes(s.total)}` : "";
-  }
-
-  async refreshSpace() {
-    try { this.info.storages = (await invoke("phone_info")).storages; this.space(); } catch { /* the next listing reports it */ }
-  }
-
-  fetch() {
-    const root = [this.store.name, () => { this.trail = []; this.enter(); }];
-    this.crumbs([root, ...this.trail.map((f, i) => [f.name, () => { this.trail.length = i + 1; this.enter(); }])]);
-    return invoke("list_phone", { storage: this.storage, folder: this.folder });
-  }
-
-  failed(e) {
-    if (e.code !== "gone") return;
-    invoke("disconnect");
-    this.show(null);
-    connectProblem(e);
-  }
-
-  into(item) { this.trail.push({ id: item.id, name: item.name }); return this.enter(); }
-  up() { if (this.trail.pop()) this.enter(); }
-  preview(item) { return invoke("preview_phone", { storage: this.storage, id: item.id }); }
-  create(name) { return invoke("new_phone_folder", { storage: this.storage, folder: this.folder, name }); }
-
-  async rename() {
-    const [item, more] = this.chosen();
-    if (!item || more || !this.info.can_rename) return;
-    const name = await ask({ title: "Rename", value: item.name, yes: "Rename" });
-    if (name === null || name === item.name) return;
-    try {
-      await invoke("rename_on_phone", { storage: this.storage, id: item.id, name });
-      await this.load({ quiet: true });
-    } catch (e) { notice(messageOf(e)); }
-  }
-
-  async remove() {
-    const items = this.chosen();
-    if (!items.length || !this.info.can_delete) return;
-    const what = items.length === 1 ? `"${items[0].name}"` : count(items.length);
-    const text = items.some((i) => i.folder)
-      ? "Folders are deleted with everything inside them. This cannot be undone."
-      : "This cannot be undone.";
-    if (!(await ask({ title: `Delete ${what} from the phone?`, text, yes: "Delete", danger: true }))) return;
-    try {
-      await invoke("delete_on_phone", { storage: this.storage, ids: items.map((i) => i.id) });
-      notice(`Deleted ${what}.`);
-    } catch (e) { notice(messageOf(e)); }
-    await this.load({ quiet: true });
-    this.refreshSpace();
-  }
-
-  picture(item, box) {
-    const known = this.pictures.get(item.id);
-    if (known) box.replaceChildren(el("img", { src: known, alt: "" }));
-    else if (known === undefined) { box.item = item; this.watch.observe(box); }
-  }
-
-  /** One at a time, newest first: the phone answers one question at a time,
-      and what is on screen now matters more than what was scrolled past. */
-  async drawPictures() {
-    if (this.drawing) return;
-    this.drawing = true;
-    while (this.queue.length && !copying) {
-      const box = this.queue.shift();
-      if (!box.isConnected) continue;
-      const src = await invoke("thumbnail", { storage: this.storage, id: box.item.id }).catch(() => null);
-      this.pictures.set(box.item.id, src);
-      if (src) box.replaceChildren(el("img", { src, alt: "" }));
-    }
-    this.drawing = false;
-  }
+function drawCrumbs() {
+  const nav = $("#crumbs");
+  const parts = [{ id: "0", name: store().name }, ...trail];
+  nav.replaceChildren(...parts.flatMap(({ id, name }, i) => {
+    const button = el("button", { textContent: name, onclick: () => { trail.length = i; enter(); } });
+    button.dataset.folder = id;
+    return i ? [el("span", { textContent: "›" }), button] : [button];
+  }));
+  nav.scrollLeft = nav.scrollWidth;
+  $("#up").disabled = !trail.length;
 }
 
-class ComputerPane extends Pane {
-  async start() {
-    const places = await invoke("places");
-    const menu = $("#places");
-    menu.replaceChildren(
-      el("option", { value: "", textContent: "Go to…" }),
-      ...places.map((p) => el("option", { value: p.path, textContent: p.name })));
-    menu.onchange = () => { if (menu.value) this.goto(menu.value); menu.value = ""; };
-    this.goto(places[0].path);
+function draw(problem) {
+  const want = $("#filter").value.trim().toLowerCase();
+  const { key, up: rising } = sort;
+  for (const i of items) i.time ??= i.modified ? Date.parse(i.modified) : 0;
+  const order = (a, b) =>
+    (key === "size" ? a.size - b.size : key === "date" ? a.time - b.time : 0) || byName.compare(a.name, b.name);
+  shown = items
+    .filter((i) => ($("#hidden").checked || !i.hidden) && i.name.toLowerCase().includes(want))
+    .sort((a, b) => b.folder - a.folder || (rising ? order(a, b) : order(b, a)));
+  selected = new Set(chosen().map((i) => i.id));
+  cursor = Math.min(cursor, shown.length - 1);
+
+  const head = (label, k) =>
+    el("button", {
+      className: k,
+      tabIndex: -1,
+      textContent: label + (key === k ? (rising ? " ↑" : " ↓") : ""),
+      onclick: () => { sort = { key: k, up: key === k ? !rising : k === "name" }; draw(); },
+    });
+  const empty = problem || (want ? "Nothing here matches the filter."
+    : canReceive() ? "This folder is empty. Drop files here to copy them to the phone." : "This folder is empty.");
+  list.className = view;
+  list.replaceChildren(
+    el("div", { className: "heads" }, head("Name", "name"), head("Size", "size"), head("Modified", "date")),
+    ...(shown.length ? shown.map(drawItem) : [el("p", { className: "empty", textContent: empty })]));
+  $("#view").textContent = view === "grid" ? "Show as list" : "Show as icons";
+  mark();
+}
+
+function drawItem(item, i) {
+  const kind = kindOf(item);
+  const pic = el("span", { className: "icon" }, icon(kind));
+  const node = el("div", { className: `item ${kind}`, title: item.name },
+    pic,
+    el("span", { className: "name", textContent: item.name }),
+    el("span", { className: "size", textContent: item.folder ? "" : bytes(item.size) }),
+    el("span", { className: "date", textContent: item.time ? dates.format(item.time) : "" }));
+  node.dataset.i = i;
+  node.id = `item-${i}`;
+  node.setAttribute("role", "option");
+  if (kind === "image") wantPicture(item, pic);
+  return node;
+}
+
+function mark() {
+  for (const node of list.querySelectorAll(".item")) {
+    const i = Number(node.dataset.i);
+    const on = selected.has(shown[i].id);
+    node.classList.toggle("on", on);
+    node.classList.toggle("at", i === cursor);
+    node.setAttribute("aria-selected", on);
   }
+  if (cursor >= 0) list.setAttribute("aria-activedescendant", `item-${cursor}`);
+  else list.removeAttribute("aria-activedescendant");
+  const some = chosen();
+  const size = some.reduce((n, i) => n + (i.folder ? 0 : i.size), 0);
+  $("#status").textContent = some.length
+    ? `${some.length} of ${count(shown.length)} selected${size ? `, ${bytes(size)}` : ""}`
+    : count(shown.length);
+  $("#save").disabled = !some.length;
+  $("#rename").disabled = some.length !== 1;
+  $("#delete").disabled = !some.length;
+}
 
-  goto(path) { this.path = path; return this.enter(); }
-
-  async fetch() {
-    const asked = this.path;
-    const { path, parent, items } = await invoke("list_local", { path: asked });
-    if (asked !== this.path) return items;
-    this.parent = parent;
-    const sep = path.includes("\\") ? "\\" : "/";
-    const parts = [];
-    let whole = "";
-    for (const piece of path.split(sep)) {
-      if (!piece && parts.length) continue;
-      whole = whole && !whole.endsWith(sep) ? whole + sep + piece : whole + piece;
-      if (!parts.length) whole = piece + sep;
-      const target = whole;
-      parts.push([piece || sep, () => this.goto(target)]);
-    }
-    this.crumbs(parts);
-    return items;
+function pick(i, { add = false, range = false } = {}) {
+  if (!add) selected.clear();
+  if (range) {
+    for (const item of shown.slice(Math.min(anchor, i), Math.max(anchor, i) + 1)) selected.add(item.id);
+  } else {
+    const { id } = shown[i];
+    if (add && selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    anchor = i;
   }
+  cursor = i;
+  mark();
+}
 
-  into(item) { return this.goto(item.id); }
-  up() { if (this.parent) this.goto(this.parent); }
-  preview(item) { return invoke("preview_local", { path: item.id }); }
-  create(name) { return invoke("new_local_folder", { folder: this.path, name }); }
+const itemAt = (node) => {
+  const found = node?.closest?.("#files .item");
+  return found ? shown[Number(found.dataset.i)] : undefined;
+};
+
+list.onclick = (e) => {
+  if (e.target.closest(".heads")) return;
+  const item = itemAt(e.target);
+  if (item) return pick(shown.indexOf(item), { add: e.ctrlKey || e.metaKey, range: e.shiftKey });
+  selected.clear();
+  mark();
+};
+list.ondblclick = (e) => { const item = itemAt(e.target); if (item) open(item); };
+list.onkeydown = (e) => {
+  if (e.target !== list) return;
+  const last = shown.length - 1;
+  const go = (i) => {
+    if (last < 0) return;
+    pick(Math.max(0, Math.min(last, i)), { range: e.shiftKey });
+    $(`#item-${cursor}`).scrollIntoView({ block: "nearest" });
+  };
+  const wide = () => {
+    const nodes = [...list.querySelectorAll(".item")];
+    const second = nodes.findIndex((n) => n.offsetTop !== nodes[0].offsetTop);
+    return second < 0 ? nodes.length : second;
+  };
+  const grid = view === "grid";
+  const act = {
+    ArrowDown: () => go(cursor < 0 ? 0 : cursor + (grid ? wide() : 1)),
+    ArrowUp: () => go(cursor - (grid ? wide() : 1)),
+    ArrowRight: grid && (() => go(cursor + 1)),
+    ArrowLeft: grid && (() => go(cursor - 1)),
+    Home: () => go(0),
+    End: () => go(last),
+    Enter: () => shown[cursor] && open(shown[cursor]),
+    Backspace: up,
+    Escape: () => { selected.clear(); mark(); },
+    F5: () => load(),
+    F2: rename,
+    Delete: remove,
+    " ": () => cursor >= 0 && pick(cursor, { add: true }),
+    a: (e.ctrlKey || e.metaKey) && (() => { selected = new Set(shown.map((i) => i.id)); mark(); }),
+  }[e.key];
+  if (!act) return;
+  e.preventDefault();
+  act();
+};
+
+async function open(item) {
+  if (item.folder) return into(item);
+  if (!PREVIEW.test(item.name)) return notice("Only pictures can be previewed. Copy the file to the computer to open it.");
+  try {
+    const src = await invoke("preview_phone", { storage, id: item.id });
+    const box = $("#preview");
+    $("img", box).src = src;
+    $("img", box).alt = item.name;
+    $("figcaption", box).textContent = `${item.name}, ${bytes(item.size)}`;
+    if (!box.open) box.showModal();
+  } catch (e) { complain(e); }
+}
+
+async function newFolder() {
+  const name = await ask({ title: "New folder", value: "New folder", yes: "Create folder" });
+  if (name === null) return;
+  try { await load({ quiet: true, select: [await invoke("new_phone_folder", { storage, folder: here(), name })] }); } catch (e) { complain(e); }
+}
+
+async function rename() {
+  const [item, more] = chosen();
+  if (!item || more || !phone.can_rename) return;
+  const name = await ask({ title: "Rename", value: item.name, yes: "Rename" });
+  if (name === null || name === item.name) return;
+  try {
+    await invoke("rename_on_phone", { storage, id: item.id, name });
+    await load({ quiet: true });
+  } catch (e) { complain(e); }
+}
+
+async function remove() {
+  const some = chosen();
+  if (!some.length || !phone.can_delete) return;
+  const what = some.length === 1 ? `"${some[0].name}"` : count(some.length);
+  const text = some.some((i) => i.folder)
+    ? "Folders are deleted with everything inside them. This cannot be undone."
+    : "This cannot be undone.";
+  if (!(await ask({ title: `Delete ${what} from the phone?`, text, yes: "Delete", danger: true }))) return;
+  try {
+    await invoke("delete_on_phone", { storage, ids: some.map((i) => i.id) });
+    notice(`Deleted ${what}.`);
+  } catch (e) { complain(e); }
+  await load({ quiet: true });
+  refreshSpace();
+}
+
+// ---- Thumbnails ----
+
+const pictures = new Map();
+let pictureQueue = [];
+let drawing = false;
+const watch = new IntersectionObserver((seen) => {
+  for (const s of seen) if (s.isIntersecting) { watch.unobserve(s.target); pictureQueue.unshift(s.target); }
+  drawPictures();
+}, { root: list, rootMargin: "80px" });
+
+function wantPicture(item, box) {
+  const known = pictures.get(item.id);
+  if (known) box.replaceChildren(el("img", { src: known, alt: "", draggable: false }));
+  else if (known === undefined) { box.item = item; watch.observe(box); }
+}
+
+/** One at a time, newest first: the phone answers one question at a time, and
+    what is on screen now matters more than what was scrolled past. */
+async function drawPictures() {
+  if (drawing) return;
+  drawing = true;
+  while (pictureQueue.length && !copying) {
+    const box = pictureQueue.shift();
+    if (!box.isConnected) continue;
+    const src = await invoke("thumbnail", { storage, id: box.item.id }).catch(() => null);
+    pictures.set(box.item.id, src);
+    if (src) box.replaceChildren(el("img", { src, alt: "", draggable: false }));
+  }
+  drawing = false;
 }
 
 // ---- Copying ----
 
 let copying = null;
 const waiting = [];
+let saveTo = "";
 
-function updateButtons() {
-  if (!phone || !computer) return;
-  const chosen = phone.chosen().length;
-  $("#to-computer").disabled = !chosen;
-  $("#to-phone").disabled = !computer.chosen().length || !canReceive();
-  $("[data-do=rename]", phone.root).disabled = chosen !== 1;
-  $("[data-do=delete]", phone.root).disabled = !chosen;
+function drawSaveTo() {
+  const name = saveTo.split(/[\\/]/).filter(Boolean).at(-1) || saveTo;
+  $("#save").textContent = `Copy to ${name}`;
+  $("#save").title = `Copy the selected files to ${saveTo}`;
 }
-const canReceive = () => !!phone.info?.can_upload && !!phone.store?.writable;
 
 function copyToComputer() {
-  const ids = phone.chosen().map((i) => i.id);
-  if (ids.length) copy(`Copying ${count(ids.length)} to the computer`, "copy_to_computer", { storage: phone.storage, ids, dest: computer.path });
+  const ids = chosen().map((i) => i.id);
+  if (ids.length) copy(`Copying ${count(ids.length)} to the computer`, "copy_to_computer", { storage, ids, dest: saveTo });
 }
 
-function copyToPhone(paths = computer.chosen().map((i) => i.id)) {
+function copyToPhone(paths, folder = { id: here(), name: hereName() }) {
   if (!paths.length) return;
-  if (!canReceive()) return notice(phone.info ? "This phone storage is read-only." : "Connect a phone first.");
-  copy(`Copying ${count(paths.length)} to the phone`, "copy_to_phone", { storage: phone.storage, folder: phone.folder, paths });
+  if (!phone) return notice("Connect a phone first, then drop the files again.");
+  if (!canReceive()) return notice("This phone storage is read-only.");
+  copy(`Copying ${count(paths.length)} to ${folder.name}`, "copy_to_phone", { storage, folder: folder.id, paths }, folder);
 }
 
-function copy(title, command, args) {
-  waiting.push({ id: crypto.randomUUID(), title, command, args });
+function copy(title, command, args, folder) {
+  waiting.push({ id: crypto.randomUUID(), title, command, args, folder });
   if (copying) dockTitle();
   else runCopies();
 }
@@ -511,68 +421,138 @@ async function runCopies() {
       water.style.setProperty("--done", `${percent}%`);
       water.setAttribute("aria-valuenow", Math.round(percent));
     };
+    let made;
     try {
-      const n = await invoke(job.command, { transfer: job.id, progress, ...job.args });
-      notice(`Copied ${count(n)}.`);
+      const answer = await invoke(job.command, { transfer: job.id, progress, ...job.args });
+      if (job.folder) {
+        made = answer;
+        notice(`Copied ${count(made.length)} to ${job.folder.name}.`);
+      } else {
+        const { dest } = job.args;
+        notice(`Copied ${count(answer)} to the computer.`, ["Open folder", () => invoke("show_folder", { path: dest }).catch(complain)]);
+      }
     } catch (e) {
       if (e.code === "cancelled") {
         waiting.length = 0;
         notice("Copy cancelled. Files that were already finished were kept.");
       } else notice(`Copy stopped. ${messageOf(e)}`);
     }
-    if (job.command === "copy_to_computer") computer.load({ quiet: true });
-    else if (phone.info) { phone.load({ quiet: true }); phone.refreshSpace(); }
+    if (job.folder && phone) {
+      if (job.folder.id === here() && job.args.storage === storage) load({ quiet: true, select: made });
+      refreshSpace();
+    }
   }
   $("#dock").hidden = true;
-  phone.drawPictures();
+  drawPictures();
 }
 
-// ---- Dragging between the panes ----
-// Done with pointer events, because the window takes real file drops from
-// Finder or Explorer, and that switches HTML drag and drop off.
+// ---- Dropping files from anywhere on the computer ----
 
-function drag(start, from, click) {
-  const to = from === phone ? computer : phone;
-  const ghost = $("#ghost");
-  let moving = false;
-  const over = (e) => {
-    const r = to.root.getBoundingClientRect();
-    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
-  };
-  const move = (e) => {
-    if (!moving && Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) < 6) return;
-    if (!moving) {
-      moving = true;
-      ghost.textContent = `Copy ${count(from.chosen().length)}`;
-      ghost.hidden = false;
-    }
-    ghost.style.left = `${e.clientX + 14}px`;
-    ghost.style.top = `${e.clientY + 10}px`;
-    to.root.classList.toggle("target", over(e));
-  };
-  const end = (e) => {
-    stop.abort();
-    ghost.hidden = true;
-    to.root.classList.remove("target");
-    if (e.type === "pointerup") {
-      if (!moving) click();
-      else if (over(e)) from === phone ? copyToComputer() : copyToPhone();
-    }
-  };
-  const stop = new AbortController();
-  for (const [type, fn] of [["pointermove", move], ["pointerup", end], ["pointercancel", end], ["blur", end]])
-    window.addEventListener(type, fn, { signal: stop.signal });
+// Tauri reports physical pixels on Windows, but on macOS the position is
+// already in the units that the page uses.
+const scaleOf = () => (/Mac/.test(navigator.userAgent) ? 1 : window.devicePixelRatio);
+const SPRING = 900; // hold files over a folder this long to open it
+
+let held = null; // the folder under the held files: { id, name, node, opens }
+let spring;
+
+/** Where files would go at this point: a folder under it, or the open one. */
+function targetAt({ x, y }) {
+  const scale = scaleOf();
+  const node = document.elementFromPoint(x / scale, y / scale);
+  const item = itemAt(node);
+  if (item?.folder) return { id: item.id, name: item.name, node: node.closest(".item"), opens: () => into(item) };
+  const crumb = node?.closest?.("#crumbs button");
+  if (crumb && crumb.dataset.folder !== here())
+    return { id: crumb.dataset.folder, name: crumb.textContent, node: crumb, opens: () => crumb.click() };
+  return { id: here(), name: hereName(), node: list };
+}
+
+function letGo() {
+  clearTimeout(spring);
+  held?.node.classList.remove("over");
+  held = null;
+  $("#dropping").hidden = true;
+}
+
+function holdOver(position) {
+  if (!canReceive() || $("dialog[open]")) return letGo();
+  const target = targetAt(position);
+  if (held?.node !== target.node || held.id !== target.id) {
+    letGo();
+    held = target;
+    target.node.classList.add("over");
+    $("#dropping").textContent = `Drop to copy to ${target.name}`;
+    $("#dropping").hidden = false;
+    $("#notice").hidden = true;
+    if (target.opens) spring = setTimeout(() => { letGo(); target.opens(); }, SPRING);
+  }
+  const scale = scaleOf();
+  const { top, bottom } = list.getBoundingClientRect();
+  const y = position.y / scale;
+  if (y > top && y < top + 40) list.scrollTop -= 14;
+  else if (y < bottom && y > bottom - 40) list.scrollTop += 14;
 }
 
 window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
-  phone.root.classList.toggle("target", (payload.type === "enter" || payload.type === "over") && canReceive());
-  if (payload.type === "drop") copyToPhone(payload.paths);
+  if (payload.type === "leave") return letGo();
+  if (payload.type !== "drop") return holdOver(payload.position);
+  letGo();
+  if ($("dialog[open]")) return;
+  if (!phone) return copyToPhone(payload.paths);
+  const { id, name } = targetAt(payload.position);
+  copyToPhone(payload.paths, { id, name });
 });
 
 // ---- Connecting ----
 
-function connectProblem(e, id) {
-  const box = $("#connect-problem");
+function show(info, id) {
+  phone = info;
+  phoneId = id;
+  $("main").hidden = !info;
+  $("#welcome").hidden = !!info;
+  loads++;
+  letGo();
+  pictures.clear();
+  pictureQueue = [];
+  if (!info) return;
+  $("#phone-name").textContent = info.name;
+  $("#storage").hidden = info.storages.length < 2;
+  $("#storage").replaceChildren(...info.storages.map((s) => el("option", { value: s.id, textContent: s.name })));
+  $("#rename").hidden = !info.can_rename;
+  $("#delete").hidden = !info.can_delete;
+  useStorage(info.storages[0].id);
+}
+
+function useStorage(id) {
+  storage = id;
+  trail = [];
+  drawSpace();
+  $("#add").disabled = !canReceive();
+  $("#new").hidden = !phone.can_create_folder;
+  list.focus();
+  return enter();
+}
+
+function drawSpace() {
+  const s = store();
+  $("#free").textContent = s?.total ? `${bytes(s.free)} free of ${bytes(s.total)}` : "";
+}
+async function refreshSpace() {
+  try {
+    const { storages } = await invoke("phone_info");
+    if (phone) { phone.storages = storages; drawSpace(); }
+  } catch { /* the next listing reports it */ }
+}
+
+function lost(e) {
+  invoke("disconnect");
+  show(null);
+  problem(e);
+}
+
+function problem(e, id) {
+  const box = $("#problem");
   box.hidden = !e;
   if (!e) return;
   box.replaceChildren(messageOf(e));
@@ -592,32 +572,62 @@ let connecting = false;
 async function connect(id) {
   if (connecting) return;
   connecting = true;
-  connectProblem(null);
   for (const b of $("#welcome").querySelectorAll("button")) b.disabled = true;
-  try { phone.show(await invoke("connect", { id })); } catch (e) { connectProblem(e, id); }
+  try {
+    const info = await invoke("connect", { id });
+    problem(null);
+    show(info, id);
+  } catch (e) {
+    problem(e, id);
+    // Unlocking the phone does not announce itself, so keep asking.
+    if (e.code === "locked" || e.code === "slow") tried.delete(id);
+  }
   for (const b of $("#welcome").querySelectorAll("button")) b.disabled = false;
   connecting = false;
 }
 
-let foundBefore = "";
+const tried = new Set(); // phones that were already connected to by themselves
+let misses = 0;
 async function lookForPhones() {
-  if (!phone.info && !connecting) {
-    const found = await invoke("find_phones").catch(() => []);
-    const now = JSON.stringify(found);
-    if (now !== foundBefore) {
-      foundBefore = now;
-      connectProblem(null);
-      $("#found").replaceChildren(...found.map((p) =>
-        el("button", { className: "main", textContent: `Connect to ${p.name}`, onclick: () => connect(p.id) })));
+  if (!connecting && !copying) {
+    const found = await invoke("find_phones").catch(() => null);
+    if (found) {
+      const ids = new Set(found.map((p) => p.id));
+      for (const id of tried) if (!ids.has(id)) tried.delete(id);
+      if (!phone) {
+        if (!found.length) { $("#found").replaceChildren(); problem(null); }
+        else $("#found").replaceChildren(...found.map((p) =>
+          el("button", { className: "main", textContent: `Connect to ${p.name}`, onclick: () => connect(p.id) })));
+        const fresh = found.find((p) => !tried.has(p.id));
+        if (fresh) { tried.add(fresh.id); await connect(fresh.id); }
+      } else if (phoneId !== null) {
+        misses = ids.has(phoneId) ? 0 : misses + 1;
+        if (misses > 1) { misses = 0; lost({ message: "The phone was unplugged." }); }
+      }
     }
   }
   setTimeout(lookForPhones, 2000);
 }
 
+// ---- Buttons ----
+
 $("#demo").onclick = () => connect(null);
-$("#disconnect").onclick = () => { invoke("disconnect"); phone.show(null); };
-$("#to-computer").onclick = copyToComputer;
-$("#to-phone").onclick = () => copyToPhone();
+$("#disconnect").onclick = () => { invoke("disconnect"); show(null); };
+$("#storage").onchange = (e) => useStorage(e.target.value);
+$("#up").onclick = up;
+$("#filter").oninput = () => draw();
+$("#hidden").onchange = () => draw();
+$("#view").onclick = () => { view = view === "grid" ? "list" : "grid"; remember("view", view); draw(); };
+$("#add").onclick = async () => copyToPhone(await invoke("choose_files"));
+$("#new").onclick = newFolder;
+$("#rename").onclick = rename;
+$("#delete").onclick = remove;
+$("#refresh").onclick = () => load();
+$("#save").onclick = copyToComputer;
+$("#where").onclick = async () => {
+  const folder = await invoke("choose_folder");
+  if (folder) { saveTo = folder; remember("saveTo", folder); drawSaveTo(); }
+};
 $("#dock-button").onclick = (e) => {
   e.target.disabled = true;
   if (copying) invoke("cancel_transfer", { transfer: copying.id });
@@ -626,8 +636,8 @@ $("#preview button").onclick = () => $("#preview").close();
 $("#preview").onclose = () => $("#preview img").removeAttribute("src");
 window.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
 
-let phone, computer;
-phone = new PhonePane($("#phone"));
-computer = new ComputerPane($("#computer"));
-computer.start();
-lookForPhones();
+(async () => {
+  saveTo = recall("saveTo", "") || (await invoke("default_folder")) || "";
+  drawSaveTo();
+  lookForPhones();
+})();

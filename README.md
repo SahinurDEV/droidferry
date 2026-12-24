@@ -4,30 +4,34 @@
 
 Move files between an Android phone and your computer over a USB cable. Free and open source, for macOS and Windows.
 
-![DroidFerry with phone files on the left and computer files on the right](assets/screenshot-light.png)
+Drag files from anywhere on your computer and drop them on a phone folder. That's it.
+
+![Files from the computer held over the phone's Download folder, ready to drop](assets/screenshot-light.png)
 
 Nothing needs to be installed on the phone. DroidFerry has no account, no ads and no tracking, and it does not use the internet.
 
 ## What it does
 
-- Shows phone files and computer files side by side.
-- Copies files and whole folders both ways: drag them across, use the buttons, or drop them in from Finder or Explorer.
+- Connects by itself when you plug in the phone.
+- Copies files and whole folders to the phone. Drop them on a folder to put them there, or on empty space to use the open folder. Hold them over a folder for a moment to open it.
+- Copies files from the phone to Downloads, or any folder you choose, with one button.
 - Shows progress and speed, lets you cancel, and queues further copies.
 - Never overwrites: if a name is taken, the copy becomes `photo (1).jpg`.
 - Never leaves half a file under its real name when a download stops.
-- Shows photo thumbnails and previews, filters and sorts, and creates, renames and deletes on the phone.
+- Shows photo thumbnails and previews, filters and sorts, shows icons or a list, and creates, renames and deletes on the phone.
 - Follows your system's light or dark mode.
 
-![A large copy in progress, in dark mode](assets/screenshot-dark.png)
+![Phone photos as a list, in dark mode](assets/screenshot-dark.png)
 
 ## Status
 
-This is version 0.1, an early release. Please read this before trusting it with your only copy of something.
+This is version 0.2, an early release. Please read this before trusting it with your only copy of something.
 
 | Tested | Not tested yet |
 | --- | --- |
 | The Windows app, against the built-in demo phone, which speaks the real MTP protocol | Real phones |
 | Copying, cancelling, renaming and deleting, by automated tests | Running the app on a real Mac |
+| | Dragging files out of the window: not supported yet, use the copy button |
 
 Tried it with your phone? [Open an issue](https://github.com/SahinurDEV/droidferry/issues) with the phone model and what happened, good or bad.
 
