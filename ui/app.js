@@ -171,7 +171,7 @@ function draw(problem) {
   const order = (a, b) =>
     (key === "size" ? a.size - b.size : key === "date" ? a.time - b.time : 0) || byName.compare(a.name, b.name);
   shown = items
-    .filter((i) => ($("#hidden").checked || !i.hidden) && i.name.toLowerCase().includes(want))
+    .filter((i) => !i.hidden && i.name.toLowerCase().includes(want))
     .sort((a, b) => b.folder - a.folder || (rising ? order(a, b) : order(b, a)));
   selected = new Set(chosen().map((i) => i.id));
   cursor = Math.min(cursor, shown.length - 1);
@@ -223,9 +223,8 @@ function mark() {
   $("#status").textContent = some.length
     ? `${some.length} of ${count(shown.length)} selected${size ? `, ${bytes(size)}` : ""}`
     : count(shown.length);
-  $("#save").disabled = !some.length;
-  $("#rename").disabled = some.length !== 1;
-  $("#delete").disabled = !some.length;
+  $("#rename").hidden = some.length !== 1 || !phone.can_rename;
+  $("#delete").hidden = !some.length || !phone.can_delete;
 }
 
 function pick(i, { add = false, range = false } = {}) {
@@ -286,6 +285,7 @@ list.onkeydown = (e) => {
     F2: rename,
     Delete: remove,
     " ": () => cursor >= 0 && pick(cursor, { add: true }),
+    r: ctrl && (() => load()),
     a: ctrl && (() => { selected = new Set(shown.map((i) => i.id)); mark(); }),
   }[e.key];
   if (!act) return;
@@ -295,7 +295,7 @@ list.onkeydown = (e) => {
 
 async function open(item) {
   if (item.folder) return into(item);
-  if (!PREVIEW.test(item.name)) return notice("Only pictures can be previewed. Copy the file to the computer to open it.");
+  if (!PREVIEW.test(item.name)) return notice("Only pictures can be previewed. Drag the file to your Mac to open it.");
   try {
     const src = await invoke("preview_phone", { storage, id: item.id });
     const box = $("#preview");
@@ -375,28 +375,15 @@ async function drawPictures() {
 let copying = null;
 let copies = 0;
 const waiting = [];
-let saveTo = "";
-
-function drawSaveTo() {
-  const name = saveTo.split(/[\\/]/).filter(Boolean).at(-1) || saveTo;
-  $("#save").textContent = `Copy to ${name}`;
-  $("#save").title = `Copy the selected files to ${saveTo}`;
-}
-
-function copyToComputer() {
-  const ids = chosen().map((i) => i.id);
-  if (ids.length) copy(`Copying ${count(ids.length)} to the computer`, "copy_to_computer", { storage, ids, dest: saveTo });
-}
-
 function copyToPhone(paths, folder = { id: here(), name: hereName() }) {
-  if (!paths.length) return;
+  if (!paths.length) return notice("That app does not hand over a file. Drag it to the desktop first, then drop it here.");
   if (!phone) return notice("Connect a phone first, then drop the files again.");
   if (!canReceive()) return notice("This phone storage is read-only.");
   copy(`Copying ${count(paths.length)} to ${folder.name}`, "copy_to_phone", { storage, folder: folder.id, paths }, folder);
 }
 
-function copy(title, command, args, folder) {
-  waiting.push({ id: String(++copies), title, command, args, folder });
+function copy(title, command, args, folder, to) {
+  waiting.push({ id: String(++copies), title, command, args, folder, to });
   if (copying) dockTitle();
   else runCopies();
 }
@@ -432,13 +419,11 @@ async function runCopies() {
       if (job.folder) {
         made = answer;
         notice(`Copied ${count(made.length)} to ${job.folder.name}.`);
-      } else {
-        const { dest } = job.args;
-        notice(`Copied ${count(answer)} to the computer.`, ["Open folder", () => invoke("show_folder", { path: dest }).catch(complain)]);
-      }
+      } else notice(`Copied ${count(job.args.files.length)} to ${job.to}.`);
     } catch (e) {
       if (e.code === "cancelled") {
-        waiting.length = 0;
+        for (const { args } of waiting.splice(0))
+          if (args.files) invoke("forget_promises", { promises: args.files.map((f) => f.promise) });
         notice("Copy cancelled. Files that were already finished were kept.");
       } else notice(`Copy stopped. ${messageOf(e)}`);
     }
@@ -450,6 +435,46 @@ async function runCopies() {
   $("#dock").hidden = true;
   drawPictures();
 }
+
+// ---- Dragging files out to the computer ----
+
+let grab = null; // where the button went down on an item
+let draggingOut = false;
+
+list.addEventListener("mousedown", (e) => {
+  const item = e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && itemAt(e.target);
+  grab = item ? { item, x: e.clientX, y: e.clientY } : null;
+});
+window.addEventListener("mouseup", () => (grab = null));
+window.addEventListener("mousemove", async (e) => {
+  if (!grab || Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 5) return;
+  const { item } = grab;
+  grab = null;
+  if (!shown.includes(item)) return;
+  if (!selected.has(item.id)) pick(shown.indexOf(item));
+  const items = chosen().map(({ id, name, folder }) => ({ storage, id, name, folder }));
+  draggingOut = true;
+  const began = await invoke("drag_files_out", { items }).catch(complain);
+  if (!began) draggingOut = false; // otherwise "drag-ended" says when
+});
+
+const { listen } = window.__TAURI__.event;
+listen("drag-ended", () => { draggingOut = false; letGo(); });
+
+// The Mac asks for each dropped file by itself; copy those that come together
+// as one job.
+let promised = [];
+let promisedTimer;
+listen("file-promised", ({ payload }) => {
+  promised.push(payload);
+  clearTimeout(promisedTimer);
+  promisedTimer = setTimeout(() => {
+    const files = promised;
+    promised = [];
+    const to = files[0].path.split("/").at(-2) || "your Mac";
+    copy(`Copying ${count(files.length)} to ${to}`, "copy_to_computer", { storage: files[0].storage, files }, null, to);
+  }, 120);
+});
 
 // ---- Dropping files from anywhere on the computer ----
 
@@ -500,6 +525,7 @@ function holdOver(position) {
 }
 
 window.__TAURI__.webview.getCurrentWebview().onDragDropEvent(({ payload }) => {
+  if (draggingOut) return; // the phone's own files
   if (payload.type === "leave") return letGo();
   if (payload.type !== "drop") return holdOver(payload.position);
   letGo();
@@ -524,8 +550,6 @@ function show(info, id) {
   $("#phone-name").textContent = info.name;
   $("#storage").hidden = info.storages.length < 2;
   $("#storage").replaceChildren(...info.storages.map((s) => el("option", { value: s.id, textContent: s.name })));
-  $("#rename").hidden = !info.can_rename;
-  $("#delete").hidden = !info.can_delete;
   useStorage(info.storages[0].id);
 }
 
@@ -533,7 +557,6 @@ function useStorage(id) {
   storage = id;
   trail = [];
   drawSpace();
-  $("#add").disabled = !canReceive();
   $("#new").hidden = !phone.can_create_folder;
   list.focus();
   return enter();
@@ -651,18 +674,10 @@ $("#disconnect").onclick = () => { invoke("disconnect"); show(null); };
 $("#storage").onchange = (e) => useStorage(e.target.value);
 $("#up").onclick = up;
 $("#filter").oninput = () => draw();
-$("#hidden").onchange = () => draw();
 $("#view").onclick = () => { view = view === "grid" ? "list" : "grid"; remember("view", view); draw(); };
-$("#add").onclick = async () => copyToPhone(await invoke("choose_files"));
 $("#new").onclick = newFolder;
 $("#rename").onclick = rename;
 $("#delete").onclick = remove;
-$("#refresh").onclick = () => load();
-$("#save").onclick = copyToComputer;
-$("#where").onclick = async () => {
-  const folder = await invoke("choose_folder");
-  if (folder) { saveTo = folder; remember("saveTo", folder); drawSaveTo(); }
-};
 $("#dock-button").onclick = (e) => {
   e.target.disabled = true;
   if (copying) invoke("cancel_transfer", { transfer: copying.id });
@@ -672,8 +687,6 @@ $("#preview").onclose = () => $("#preview img").removeAttribute("src");
 window.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
 
 (async () => {
-  saveTo = recall("saveTo", "") || (await invoke("default_folder")) || "";
-  drawSaveTo();
   if (await invoke("wants_demo")) await connect(null);
   lookForPhones();
 })();

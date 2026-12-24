@@ -68,8 +68,7 @@ async fn downloads_a_folder_tree_and_reports_progress() {
     let trip = find(&b.storage, "Trip").await;
     download(
         &b.storage,
-        &[trip],
-        b.pc.path(),
+        &[(trip, b.pc.path().join("Trip"))],
         &Job {
             cancel: &cancel,
             report: &report,
@@ -131,14 +130,10 @@ async fn nothing_is_ever_overwritten() {
     };
 
     let note = find(&b.storage, "note.txt").await;
-    download(&b.storage, &[note], b.pc.path(), &job)
-        .await
-        .unwrap();
+    let result = download(&b.storage, &[(note, local.clone())], &job).await;
+    assert!(matches!(result, Err(Failure::Local(_))), "{result:?}");
     assert_eq!(std::fs::read_to_string(&local).unwrap(), "computer");
-    assert_eq!(
-        std::fs::read_to_string(b.pc.path().join("note (1).txt")).unwrap(),
-        "phone"
-    );
+    assert_eq!(listing(b.pc.path()), ["Note.txt"]);
 
     upload(&b.storage, ObjectHandle::ROOT, &[local], &job)
         .await
@@ -165,8 +160,7 @@ async fn a_cancelled_copy_leaves_nothing_behind() {
     let big = find(&b.storage, "big.bin").await;
     let result = download(
         &b.storage,
-        &[big],
-        b.pc.path(),
+        &[(big, b.pc.path().join("big.bin"))],
         &Job {
             cancel: &cancel,
             report: &report,
@@ -219,8 +213,7 @@ async fn downloads_keep_the_modification_date() {
     let old = find(&b.storage, "old.txt").await;
     download(
         &b.storage,
-        &[old],
-        b.pc.path(),
+        &[(old, b.pc.path().join("old.txt"))],
         &Job {
             cancel: &cancel,
             report: &quiet,

@@ -1,6 +1,6 @@
 [package]
 name = "droidferry"
-version = "0.3.0"
+version = "0.4.0"
 description = "Android file transfer for Mac"
 authors = ["DroidFerry contributors"]
 license = "MIT"
@@ -18,9 +18,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2.13", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["fs", "io-util", "process", "rt-multi-thread", "sync", "time", "macros"] }
 tokio-util = { version = "0.7", features = ["io"] }
 futures = "0.3"
@@ -32,6 +31,20 @@ dirs = "6"
 mtp-rs = { version = "=0.43.1", features = ["virtual-device"] }
 # The same USB library that mtp-rs uses, to see phones that only charge.
 nusb = "0.2.5"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "block2", "objc2-core-foundation", "NSArray", "NSDictionary", "NSError", "NSGeometry", "NSOperation", "NSString", "NSURL"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3"
+default-features = false
+features = ["std", "block2", "objc2-core-foundation", "NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFilePromiseProvider", "NSGraphicsContext", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace"]
 
 [dev-dependencies]
 tempfile = "3"

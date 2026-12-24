@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+Drag files straight from the phone to your Mac.
+
+- Drag files or folders out of the window and drop them where you want them: the desktop, any Finder window, or an app that takes files. They are copied there. Drag one file, or select several and drag them together.
+- Dragging works at once, even when another window is in front.
+- A simpler window. The "Copy to Downloads", "Change folder", "Add files", "Refresh" and "Show hidden" controls are gone; Rename and Delete appear when something is selected.
+
+**Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications, replacing the old one. The app is not signed with a paid Apple certificate, so macOS blocks it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
+
 ## 0.3.0
 
 Fixes a phone that seemed not to be found.

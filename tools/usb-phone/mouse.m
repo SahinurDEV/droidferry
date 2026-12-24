@@ -1,9 +1,10 @@
-// Moves the real mouse, for tests: mouse click X Y | mouse drag X1 Y1 X2 Y2
+// Moves the real mouse, for tests: mouse click X Y | mouse double X Y | mouse drag X1 Y1 X2 Y2
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
+static int clicks = 1;
 static void post(CGEventType type, double x, double y) {
   CGEventRef e = CGEventCreateMouseEvent(NULL, type, CGPointMake(x, y), kCGMouseButtonLeft);
-  CGEventSetIntegerValueField(e, kCGMouseEventClickState, 1);
+  CGEventSetIntegerValueField(e, kCGMouseEventClickState, clicks);
   CGEventPost(kCGHIDEventTap, e); CFRelease(e); usleep(25000);
 }
 int main(int argc, char **argv) {
@@ -19,5 +20,6 @@ int main(int argc, char **argv) {
     post(kCGEventLeftMouseDragged, x2, y2); x = x2; y = y2;
   }
   post(kCGEventLeftMouseUp, x, y);
+  if (!strcmp(argv[1], "double")) { clicks = 2; post(kCGEventLeftMouseDown, x, y); post(kCGEventLeftMouseUp, x, y); }
   return 0;
 }

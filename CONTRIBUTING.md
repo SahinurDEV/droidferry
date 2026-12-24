@@ -7,6 +7,7 @@ Bug reports, phone reports and pull requests are all welcome.
 - `ui/`: the window, in plain HTML, CSS and JavaScript with no build step.
 - `src-tauri/src/lib.rs`: the commands the window can call.
 - `src-tauri/src/transfer.rs`: copying in both directions.
+- `src-tauri/src/drag_out.rs`: dragging phone files to Finder, with macOS file promises.
 - `src-tauri/src/names.rs`: makes file names from the phone safe.
 - `src-tauri/src/usb.rs`: spots phones that only charge, and writes the USB report.
 - `src-tauri/src/demo.rs`: the demo phone for development, a virtual MTP device.

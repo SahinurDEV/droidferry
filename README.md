@@ -16,9 +16,9 @@ One download for every Mac: Apple Silicon and Intel, macOS 10.15 Catalina or new
 
 </div>
 
-![Files held over the phone's Download folder, ready to drop](assets/screenshot-light.png)
+![Four photos dragged from the phone to the Mac's desktop](assets/screenshot.png)
 
-Windows can open an Android phone in its file manager. A Mac cannot, and Google's Android File Transfer has been discontinued. DroidFerry fills that gap: a small, free, open source app that shows your phone's files and takes whatever you drop on it.
+Windows can open an Android phone in its file manager. A Mac cannot, and Google's Android File Transfer has been discontinued. DroidFerry fills that gap: a small, free, open source app that shows your phone's files. Drag files in, drag files out.
 
 Nothing needs to be installed on the phone. There is no account, no ads and no tracking, and the app does not use the internet.
 
@@ -39,14 +39,12 @@ DroidFerry connects by itself. If the phone is only charging, DroidFerry says so
 ## What it does
 
 - **Drop from anywhere.** Drag files or whole folders from Finder or the desktop onto a phone folder. Drop on empty space to use the open folder, or hold over a folder for a moment to open it.
-- **Copy back with one button**, to Downloads or any folder you choose.
+- **Drag back out.** Drag files or folders from the phone to the desktop, a Finder window, or an app that takes files.
 - **Big copies stay under control,** with progress, speed, cancel and a queue.
 - **Your files are safe.** Nothing is overwritten: if a name is taken, the copy becomes `photo (1).jpg`. A download that stops never leaves half a file under its real name.
 - **See what you have,** with photo thumbnails and previews, icons or a list, filter and sort.
 - **Tidy up the phone:** create, rename and delete.
 - **Feels at home,** with light and dark mode and Finder's shortcuts (⌘↑, ⌘↓, ⌘⌫).
-
-![Phone photos as a list, in dark mode](assets/screenshot-dark.png)
 
 ## Help
 
@@ -67,7 +65,6 @@ DroidFerry draws its window with the Safari engine that is on your Mac. On macOS
 ### Known limits
 
 - DroidFerry is new. Automated tests run on macOS with a simulated USB phone, but few real phones have been tried yet. Keep a second copy of anything you cannot lose, and please [report how your phone works](https://github.com/SahinurDEV/droidferry/issues/new/choose).
-- You cannot drag files out of the window yet. Use the copy button.
 
 ## Build it yourself
 

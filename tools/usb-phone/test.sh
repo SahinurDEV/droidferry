@@ -16,7 +16,7 @@ check() { if "${@:2}"; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails 
 wait_for() { for _ in $(seq 60); do "$@" >/dev/null 2>&1 && return 0; sleep 0.25; done; return 1; }
 owner() { ioreg -c IOUSBHostInterface -r -l -w0 | grep -A40 'MTP@0' | grep -q "UsbExclusiveOwner.*$1"; }
 # Points in the window, which is always put at 380,40 with size 640x600.
-stop_button=${STOP_BUTTON:-"581 544"}; dcim="466 277"; download="728 277"; empty="700 500"; copy_button="930 602"; storage="529 153"; help="700 544"; copy_report="850 545"
+stop_button=${STOP_BUTTON:-"581 544"}; dcim="466 277"; download="728 277"; empty="700 500"; storage="529 153"; help="700 544"; copy_report="850 545"
 
 echo unplugged > $w/state
 sudo $w/usb_phone $w/state $w/phone $w/received > "$out/phone.log" 2>&1 &
@@ -63,12 +63,37 @@ $w/mouse drag 100 320 $empty "screencapture -x -C '$out/8-holding-over-empty-spa
 check "folder dragged onto empty space arrived whole" wait_for diff -r $w/send/Trip $w/received/Download/Trip
 sleep 1; shot 9-folder-copied
 
-# And back. The first click only brings the window to the front.
-$w/mouse click $storage; sleep 1; $w/mouse click $storage; sleep 1
-$w/mouse click $dcim; sleep 1; shot 10-selected
-$w/mouse click $copy_button
-check "phone folder copied to the Mac" wait_for diff -r $w/phone/DCIM ~/Downloads/DCIM
-sleep 1; shot 11-copied-back
+# And back: from the phone to a Finder window, and to the desktop.
+mkdir -p $w/inbox
+osascript <<S
+tell application "Finder"
+  activate
+  close every window
+  open POSIX file "$w/inbox"
+  delay 1
+  set w to front window
+  set current view of w to icon view
+  set toolbar visible of w to false
+  set bounds of w to {10, 60, 370, 400}
+end tell
+S
+sleep 1; $w/mouse click 900 500; $w/mouse click $storage; sleep 1
+osascript -e 'tell application "Finder" to activate'; sleep 1 # the drag must also work from a window behind
+$w/mouse drag $download 200 250 "screencapture -x -C '$out/10-phone-folder-over-finder.png'"
+check "phone folder dragged into a Finder window arrived whole" wait_for diff -r $w/received/Download $w/inbox/Download
+sleep 1; shot 11-phone-folder-arrived
+$w/mouse click 900 500; sleep 0.5; $w/mouse double $dcim; sleep 1; $w/mouse double $dcim; sleep 2; shot 11b-camera
+osascript -e 'tell application "System Events" to keystroke "a" using command down'; sleep 0.5
+$w/mouse drag $dcim 200 560 "screencapture -x -C '$out/11c-four-photos-over-desktop.png'"
+four_photos() { for f in $w/phone/DCIM/Camera/*; do cmp "$f" ~/Desktop/"$(basename "$f")" || return 1; done; }
+check "four photos dragged onto the desktop arrived" wait_for four_photos
+sleep 1; shot 11d-photos-on-desktop
+echo mine > ~/Desktop/green-hills.jpg
+$w/mouse click 900 560; sleep 0.5; $w/mouse drag $dcim 260 600; sleep 4; shot 11e-same-name-again; ls -la ~/Desktop | tee "$out/desktop.txt"
+check "a file with the same name was not overwritten" grep -qx mine ~/Desktop/green-hills.jpg
+before=$(grep -c "op=100c" "$out/phone.log")
+$w/mouse click 900 560; sleep 0.5; $w/mouse drag $dcim $empty; sleep 2; shot 11f-dropped-on-itself
+check "a phone file dropped in its own window changes nothing" test "$before" = "$(grep -c "op=100c" "$out/phone.log")"
 echo unplugged > $w/state; sleep 5; shot 12-unplugged
 echo files > $w/state
 check "the next time it takes the phone back by itself" wait_for owner droidferry

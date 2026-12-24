@@ -42,8 +42,6 @@ h1 { font-size: 19px; margin: 0; overflow: hidden; text-overflow: ellipsis; whit
 #crumbs button:last-child { color: var(--ink); font-weight: 600; }
 #crumbs span { align-self: center; color: var(--soft); }
 #filter { width: 180px; min-height: 30px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--water); }
-.bar label { margin-left: auto; color: var(--soft); white-space: nowrap; }
-.bar label input { accent-color: var(--deep); vertical-align: -2px; }
 
 #files { flex: 1; overflow: auto; border-block: 1px solid var(--line); outline-offset: -2px; }
 #files:focus-visible { outline: none; }
@@ -80,9 +78,8 @@ h1 { font-size: 19px; margin: 0; overflow: hidden; text-overflow: ellipsis; whit
 .heads button:first-child { grid-column: 2; }
 .heads .size { text-align: right; }
 
-footer { display: flex; align-items: center; gap: 8px; padding: 10px 16px; }
-#status { flex: 1; color: var(--soft); }
-#save { max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+footer { padding: 10px 16px; text-align: center; color: var(--soft); }
+#status { margin-left: auto; color: var(--soft); }
 
 /* A file from the computer is held over the window. */
 .over { outline: 3px solid var(--buoy) !important; outline-offset: -3px !important; }

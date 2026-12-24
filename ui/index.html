@@ -36,19 +36,13 @@
       <button id="view"></button>
     </div>
     <div class="bar">
-      <button id="add">Add files…</button>
       <button id="new">New folder</button>
       <button id="rename">Rename</button>
       <button id="delete">Delete</button>
-      <button id="refresh">Refresh</button>
-      <label><input id="hidden" type="checkbox"> Show hidden</label>
+      <span id="status"></span>
     </div>
     <div id="files" role="listbox" aria-multiselectable="true" aria-label="Files on the phone" tabindex="0"></div>
-    <footer>
-      <span id="status"></span>
-      <button class="quiet" id="where" title="Choose another folder for files from the phone">Change folder</button>
-      <button class="main" id="save"></button>
-    </footer>
+    <footer>Drag files out to your Mac, or drop files here to put them on the phone.</footer>
   </main>
 
   <section id="dock" aria-label="Copying" hidden>

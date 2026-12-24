@@ -35,6 +35,10 @@ fn local(path: &Path) -> impl Fn(std::io::Error) -> Failure + '_ {
     move |e| Failure::Local(format!("{}: {e}", path.display()))
 }
 
+fn already_exists(path: &Path) -> Failure {
+    Failure::Local(format!("{} already exists", path.display()))
+}
+
 /// Where a transfer reports to, and how it learns that it should stop.
 pub struct Job<'a> {
     pub cancel: &'a CancelToken,
@@ -54,15 +58,6 @@ impl Job<'_> {
 
 pub fn parent_of(handle: ObjectHandle) -> Option<ObjectHandle> {
     (handle != ObjectHandle::ROOT).then_some(handle)
-}
-
-async fn local_names(dir: &Path) -> Result<HashSet<String>, Failure> {
-    let mut names = HashSet::new();
-    let mut entries = tokio::fs::read_dir(dir).await.map_err(local(dir))?;
-    while let Some(entry) = entries.next_entry().await.map_err(local(dir))? {
-        names.insert(entry.file_name().to_string_lossy().to_lowercase());
-    }
-    Ok(names)
 }
 
 async fn phone_names(
@@ -95,31 +90,28 @@ struct PhoneFile {
     modified: Option<DateTime>,
 }
 
-/// Copy phone objects (files, or folders with everything in them) into
-/// `dest`. Returns the paths created directly inside `dest`.
+/// Copy each phone object (a file, or a folder with everything in it) to its
+/// path. Nothing may exist at these paths yet.
 pub async fn download(
     storage: &Storage,
-    handles: &[ObjectHandle],
-    dest: &Path,
+    wanted: &[(ObjectHandle, PathBuf)],
     job: &Job<'_>,
-) -> Result<Vec<PathBuf>, Failure> {
+) -> Result<(), Failure> {
     // Plan first, so the progress bar knows the total from the start.
-    let mut taken = local_names(dest).await?;
-    let (mut roots, mut dirs, mut files) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut dirs, mut files) = (Vec::new(), Vec::new());
     let mut pending = Vec::new();
-    for &handle in handles {
+    for (handle, path) in wanted {
         job.check()?;
-        let object = storage.get_object_info(handle).await?;
-        let name = unique(&safe_local_name(&object.filename), &taken);
-        taken.insert(name.to_lowercase());
-        let path = dest.join(name);
-        roots.push(path.clone());
+        let object = storage.get_object_info(*handle).await?;
+        if tokio::fs::try_exists(path).await.map_err(local(path))? {
+            return Err(already_exists(path));
+        }
         if object.is_folder() {
-            pending.push((object.handle, path));
+            pending.push((object.handle, path.clone()));
         } else {
             files.push(PhoneFile {
-                handle,
-                path,
+                handle: *handle,
+                path: path.clone(),
                 size: object.size,
                 modified: object.modified,
             });
@@ -157,7 +149,7 @@ pub async fn download(
         job.check()?;
         done += download_file(storage, file, done, total, job).await?;
     }
-    Ok(roots)
+    Ok(())
 }
 
 async fn download_file(
@@ -178,9 +170,9 @@ async fn download_file(
     let result = write_part(storage, file, &name, &part, done, total, job).await;
     let result = match result {
         // Someone may have created the real name while we were copying.
-        Ok(_) if tokio::fs::try_exists(&file.path).await.unwrap_or(true) => Err(Failure::Local(
-            format!("{} already exists", file.path.display()),
-        )),
+        Ok(_) if tokio::fs::try_exists(&file.path).await.unwrap_or(true) => {
+            Err(already_exists(&file.path))
+        }
         Ok(size) => tokio::fs::rename(&part, &file.path)
             .await
             .map(|()| size)

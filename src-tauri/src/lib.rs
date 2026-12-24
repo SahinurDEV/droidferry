@@ -1,12 +1,14 @@
 //! DroidFerry: the commands that the window (in `ui/`) can call.
 
 pub mod demo;
+#[cfg(target_os = "macos")]
+mod drag_out;
 pub mod names;
 pub mod transfer;
 pub mod usb;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -14,10 +16,11 @@ use base64::Engine;
 use mtp_rs::{
     CancelToken, Error as MtpError, MtpDevice, ObjectHandle, ObjectInfo, Storage, StorageId,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
-use tauri::State;
-use tauri_plugin_dialog::DialogExt;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
+use tauri::{AppHandle, State};
 
 use transfer::{Failure, Job};
 
@@ -314,40 +317,6 @@ async fn list_phone(app: State<'_, App>, storage: String, folder: String) -> Ans
         .collect())
 }
 
-/// The folder for files from the phone, until the user picks another one.
-#[tauri::command]
-fn default_folder() -> Option<PathBuf> {
-    dirs::download_dir().or_else(dirs::home_dir)
-}
-
-#[tauri::command]
-async fn choose_folder(window: tauri::WebviewWindow) -> Option<PathBuf> {
-    let dialog = window.dialog().file().set_parent(&window);
-    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder());
-    picked.await.ok()??.into_path().ok()
-}
-
-#[tauri::command]
-async fn choose_files(window: tauri::WebviewWindow) -> Vec<PathBuf> {
-    let dialog = window.dialog().file().set_parent(&window);
-    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_files());
-    let files = picked.await.ok().flatten().unwrap_or_default();
-    files
-        .into_iter()
-        .filter_map(|f| f.into_path().ok())
-        .collect()
-}
-
-/// Folders only: opening a file here could run a program.
-#[tauri::command]
-fn show_folder(path: PathBuf) -> Answer<()> {
-    if !path.is_dir() {
-        return Err(Problem::new("local", "That folder no longer exists."));
-    }
-    tauri_plugin_opener::open_path(path, None::<&str>)
-        .map_err(|e| Problem::new("local", e.to_string()))
-}
-
 fn check_name(name: &str) -> Answer<&str> {
     let name = name.trim();
     if name.is_empty() || names::safe_local_name(name) != name {
@@ -463,13 +432,13 @@ fn previewable(name: &str, size: u64) -> Answer<&'static str> {
     let mime = image_type(name).ok_or_else(|| {
         Problem::new(
             "preview",
-            "Only pictures can be previewed. Copy the file to open it.",
+            "Only pictures can be previewed. Drag the file to your computer to open it.",
         )
     })?;
     if size > MAX_PREVIEW {
         return Err(Problem::new(
             "preview",
-            "This picture is too large to preview. Copy it to open it.",
+            "This picture is too large to preview. Drag it to your computer to open it.",
         ));
     }
     Ok(mime)
@@ -532,30 +501,81 @@ impl Drop for Registered<'_> {
     }
 }
 
+/// Start dragging phone files out of the window (macOS only). Returns whether
+/// a drag began.
+#[tauri::command]
+async fn drag_files_out(window: tauri::WebviewWindow, items: serde_json::Value) -> Answer<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let other = |e: &dyn std::fmt::Display| Problem::new("other", e.to_string());
+        let items: Vec<drag_out::Dragged> = serde_json::from_value(items).map_err(|e| other(&e))?;
+        let (tell, began) = tokio::sync::oneshot::channel();
+        let app = window.app_handle().clone();
+        window
+            .with_webview(move |webview| {
+                // SAFETY: on macOS this is the window's WKWebView, a kind of
+                // NSView, and this closure runs on the main thread.
+                let view: &objc2_app_kit::NSView = unsafe { &*webview.inner().cast() };
+                let _ = tell.send(drag_out::start(&app, view, &items));
+            })
+            .map_err(|e| other(&e))?;
+        Ok(began.await.unwrap_or(false))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, items);
+        Ok(false)
+    }
+}
+
+/// A dropped phone file: where it goes, and who waits for it.
+#[derive(Deserialize)]
+struct Promised {
+    promise: String,
+    id: String,
+    path: PathBuf,
+}
+
+/// Copy files that were dragged out of the window to where they were dropped.
 #[tauri::command]
 async fn copy_to_computer(
+    handle: AppHandle,
     app: State<'_, App>,
     transfer: String,
     storage: String,
-    ids: Vec<String>,
-    dest: String,
+    files: Vec<Promised>,
     progress: Channel<Progress>,
-) -> Answer<usize> {
-    let running = Registered::new(&app, transfer);
-    let storage = app.storage(&storage).await?;
-    let handles = ids
-        .iter()
-        .map(|id| parse(id).map(ObjectHandle))
-        .collect::<Answer<Vec<_>>>()?;
-    let job = Job {
-        cancel: &running.cancel,
-        report: &reporter(progress),
+) -> Answer<()> {
+    let copy = async {
+        let running = Registered::new(&app, transfer);
+        let storage = app.storage(&storage).await?;
+        let wanted = files
+            .iter()
+            .map(|f| Ok((ObjectHandle(parse(&f.id)?), f.path.clone())))
+            .collect::<Answer<Vec<_>>>()?;
+        let job = Job {
+            cancel: &running.cancel,
+            report: &reporter(progress),
+        };
+        Ok(transfer::download(&storage, &wanted, &job).await?)
     };
-    Ok(
-        transfer::download(&storage, &handles, Path::new(&dest), &job)
-            .await?
-            .len(),
-    )
+    let result: Answer<()> = copy.await;
+    let promises = files.into_iter().map(|f| f.promise).collect();
+    end_promises(handle, promises, result.is_ok());
+    result
+}
+
+/// Dropped files that will not be copied after all.
+#[tauri::command]
+fn forget_promises(handle: AppHandle, promises: Vec<String>) {
+    end_promises(handle, promises, false);
+}
+
+fn end_promises(handle: AppHandle, promises: Vec<String>, copied: bool) {
+    #[cfg(target_os = "macos")]
+    let _ = handle.run_on_main_thread(move || drag_out::finish(&promises, copied));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (handle, promises, copied);
 }
 
 #[tauri::command]
@@ -587,7 +607,6 @@ fn cancel_transfer(app: State<'_, App>, transfer: String) {
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             wants_demo,
@@ -602,13 +621,11 @@ pub fn run() {
             delete_on_phone,
             thumbnail,
             preview_phone,
+            drag_files_out,
             copy_to_computer,
+            forget_promises,
             copy_to_phone,
             cancel_transfer,
-            default_folder,
-            choose_folder,
-            choose_files,
-            show_folder,
         ])
         .run(tauri::generate_context!())
         .expect("DroidFerry could not start");
