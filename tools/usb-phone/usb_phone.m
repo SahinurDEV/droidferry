@@ -78,7 +78,7 @@ static void command(uint16_t op, uint32_t tid) {
   LOG("mtp op=%04x params=%x,%x,%x", op, cmd[0], cmd[1], cmd[2]);
   switch (op) {
     case 0x1001: {
-      static const uint16_t ops[] = {0x1001,0x1002,0x1003,0x1004,0x1005,0x1007,0x1008,0x1009,0x100A,0x100B,0x100C,0x100D,0x101B};
+      static const uint16_t ops[] = {0x1001,0x1002,0x1003,0x1004,0x1005,0x1007,0x1008,0x1009,0x100A,0x100B,0x100C,0x100D,0x101B,0x9804};
       static const uint16_t fmts[] = {0x3000,0x3001,0x3801};
       p16(d, 100); p32(d, 6); p16(d, 100); pstr(d, @"microsoft.com: 1.0; android.com: 1.0;"); p16(d, 0);
       parr16(d, ops, sizeof ops / 2); p32(d, 0); p32(d, 0); p32(d, 0); parr16(d, fmts, 3);
@@ -106,7 +106,7 @@ static void command(uint16_t op, uint32_t tid) {
     case 0x1009: { Obj *o = find(cmd[0]); if (!o.data) return answer(0x2009, tid); d = o.data; break; }
     case 0x100A: return answer(0x2010, tid);
     case 0x100B: { Obj *o = find(cmd[0]); if (!o) return answer(0x2009, tid); [objects removeObject:o]; return answer(0x2001, tid); }
-    case 0x100C: case 0x100D: dataOp = op; dataTid = tid; return; // the data phase follows
+    case 0x100C: case 0x100D: case 0x9804: dataOp = op; dataTid = tid; return; // the data phase follows
     case 0x101B: {
       Obj *o = find(cmd[0]); if (!o.data || cmd[1] > o.data.length) return answer(0x2009, tid);
       uint32_t n = (uint32_t)MIN((NSUInteger)cmd[2], o.data.length - cmd[1]);
@@ -122,7 +122,15 @@ static void command(uint16_t op, uint32_t tid) {
 static BOOL half; // a file was announced, but its contents have not arrived
 static void received(NSData *body) {
   const uint8_t *b = body.bytes;
-  if (dataOp == 0x100C) {
+  if (dataOp == 0x9804) { // a new name for an object
+    Obj *o = find(cmd[0]);
+    NSMutableString *name = [NSMutableString string];
+    for (int i = 0; body.length && i < b[0] - 1; i++) { unichar c; memcpy(&c, b + 1 + i * 2, 2); [name appendFormat:@"%C", c]; }
+    if (!o || cmd[1] != 0xDC07 || !name.length) { dataOp = 0; return answer(0x2009, dataTid); }
+    LOG("phone renamed %s to %s", o.name.UTF8String, name.UTF8String);
+    o.name = name;
+    answer(0x2001, dataTid);
+  } else if (dataOp == 0x100C) {
     uint16_t fmt; memcpy(&fmt, b + 4, 2);
     NSMutableString *name = [NSMutableString string];
     for (int i = 0; i < b[52] - 1; i++) { unichar c; memcpy(&c, b + 53 + i * 2, 2); [name appendFormat:@"%C", c]; }

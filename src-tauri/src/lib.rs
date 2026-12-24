@@ -3,12 +3,15 @@
 pub mod demo;
 #[cfg(target_os = "macos")]
 mod drag_out;
+#[cfg(target_os = "macos")]
+mod look;
 pub mod names;
 pub mod transfer;
 pub mod usb;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -24,9 +27,6 @@ use tauri::{AppHandle, State};
 
 use transfer::{Failure, Job};
 
-/// Pictures above this size are not previewed; they would have to be copied
-/// into memory in one piece.
-const MAX_PREVIEW: u64 = 40 << 20;
 /// Without a ready-made thumbnail, only pictures this small are read whole.
 const MAX_THUMB_FALLBACK: u64 = 2 << 20;
 
@@ -439,51 +439,51 @@ async fn thumbnail(app: State<'_, App>, storage: String, id: String) -> Answer<O
     }
 }
 
-fn previewable(name: &str, size: u64) -> Answer<&'static str> {
-    let mime = image_type(name).ok_or_else(|| {
-        Problem::new(
-            "preview",
-            "Only pictures can be previewed. Drag the file to your computer to open it.",
-        )
-    })?;
-    if size > MAX_PREVIEW {
-        return Err(Problem::new(
-            "preview",
-            "This picture is too large to preview. Drag it to your computer to open it.",
-        ));
-    }
-    Ok(mime)
-}
-
-#[tauri::command]
-async fn preview_phone(app: State<'_, App>, storage: String, id: String) -> Answer<String> {
-    let storage = app.storage(&storage).await?;
-    let handle = ObjectHandle(parse(&id)?);
-    let info = storage.get_object_info(handle).await?;
-    let mime = previewable(&info.filename, info.size)?;
-    Ok(data_url(mime, &storage.download_to_vec(handle).await?))
-}
-
 #[derive(Clone, Serialize)]
 struct Progress {
     file: String,
     done: u64,
     total: u64,
+    /// The number of the file that is copied now, and how many there are.
+    number: u64,
+    count: u64,
 }
 
-/// Forward progress to the window, at most ten times a second.
-fn reporter(channel: Channel<Progress>) -> impl Fn(&str, u64, u64) + Send + Sync {
-    let last: Mutex<Option<Instant>> = Mutex::new(None);
-    move |file, done, total| {
-        let mut last = last.lock().unwrap();
+/// Forwards progress to the window, at most ten times a second.
+struct Reporter {
+    channel: Channel<Progress>,
+    last: Mutex<Option<Instant>>,
+    number: AtomicU64,
+    count: AtomicU64,
+}
+
+impl Reporter {
+    fn new(channel: Channel<Progress>) -> Self {
+        Self {
+            channel,
+            last: Mutex::new(None),
+            number: AtomicU64::new(0),
+            count: AtomicU64::new(0),
+        }
+    }
+
+    fn file(&self, number: u64, count: u64) {
+        self.number.store(number, Ordering::Relaxed);
+        self.count.store(count, Ordering::Relaxed);
+    }
+
+    fn bytes(&self, file: &str, done: u64, total: u64) {
+        let mut last = self.last.lock().unwrap();
         if done < total && last.is_some_and(|t| t.elapsed() < Duration::from_millis(100)) {
             return;
         }
         *last = Some(Instant::now());
-        let _ = channel.send(Progress {
+        let _ = self.channel.send(Progress {
             file: file.to_owned(),
             done,
             total,
+            number: self.number.load(Ordering::Relaxed),
+            count: self.count.load(Ordering::Relaxed),
         });
     }
 }
@@ -601,9 +601,11 @@ async fn copy_to_computer(
                 })
             })
             .collect::<Answer<Vec<_>>>()?;
+        let reporter = Reporter::new(progress);
         let job = Job {
             cancel: &running.cancel,
-            report: &reporter(progress),
+            report: &|file, done, total| reporter.bytes(file, done, total),
+            file: &|number, count| reporter.file(number, count),
         };
         Ok(transfer::download(&storage, &wanted, &job).await?.into())
     };
@@ -638,13 +640,153 @@ async fn copy_to_phone(
     let running = Registered::new(&app, transfer);
     let storage = app.storage(&storage).await?;
     let folder = ObjectHandle(parse(&folder)?);
+    let reporter = Reporter::new(progress);
     let job = Job {
         cancel: &running.cancel,
-        report: &reporter(progress),
+        report: &|file, done, total| reporter.bytes(file, done, total),
+        file: &|number, count| reporter.file(number, count),
     };
     Ok(transfer::upload(&storage, folder, &paths, &job)
         .await?
         .into())
+}
+
+/// Where files that are opened straight from the phone are kept meanwhile.
+/// The folder is emptied when DroidFerry starts and when it quits.
+fn opened_dir() -> PathBuf {
+    std::env::temp_dir().join("DroidFerry-opened")
+}
+
+/// Fetch one file from the phone and open it on this computer: in the app
+/// that opens such files, or with `look` in Quick Look.
+#[tauri::command]
+async fn open_from_phone(
+    window: AppHandle,
+    app: State<'_, App>,
+    transfer: String,
+    storage: String,
+    id: String,
+    look: bool,
+    progress: Channel<Progress>,
+) -> Answer<Copied> {
+    let running = Registered::new(&app, transfer);
+    let phone = app.storage(&storage).await?;
+    let handle = ObjectHandle(parse(&id)?);
+    let info = phone.get_object_info(handle).await?;
+    if info.is_folder() {
+        return Err(Problem::new("other", "That is a folder."));
+    }
+    // A file that changed on the phone gets another folder, so an old copy
+    // is never shown for it.
+    let stamp = info.modified.map_or(0, |d| {
+        (((u64::from(d.year) * 13 + u64::from(d.month)) * 32 + u64::from(d.day)) * 25
+            + u64::from(d.hour))
+            * 3600
+            + u64::from(d.minute) * 60
+            + u64::from(d.second)
+    });
+    let dir = opened_dir().join(format!("{storage}-{id}-{stamp}"));
+    let path = dir.join(names::safe_local_name(&info.filename));
+    let have = tokio::fs::metadata(&path).await.ok().map(|m| m.len());
+    if have != Some(info.size) {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| Problem::new("local", e.to_string()))?;
+        let reporter = Reporter::new(progress);
+        let job = Job {
+            cancel: &running.cancel,
+            report: &|file, done, total| reporter.bytes(file, done, total),
+            file: &|number, count| reporter.file(number, count),
+        };
+        let wanted = transfer::Wanted {
+            handle,
+            path: path.clone(),
+            twin: None,
+        };
+        let mut out = transfer::download(&phone, &[wanted], &job).await?;
+        if let Some((_, e)) = out.failed.pop() {
+            return Err(e.into());
+        }
+        // It is a copy: what is changed in it does not go back to the phone.
+        if let Ok(meta) = tokio::fs::metadata(&path).await {
+            let mut permissions = meta.permissions();
+            permissions.set_readonly(true);
+            let _ = tokio::fs::set_permissions(&path, permissions).await;
+        }
+    }
+    show_on_computer(window, &path, look).await?;
+    Ok(Copied {
+        copied: 1,
+        skipped: 0,
+        failed: Vec::new(),
+        made: Vec::new(),
+    })
+}
+
+async fn show_on_computer(handle: AppHandle, path: &std::path::Path, look: bool) -> Answer<()> {
+    #[cfg(target_os = "macos")]
+    if look {
+        let (tell, shown) = tokio::sync::oneshot::channel();
+        let path = path.to_owned();
+        let asked = handle.run_on_main_thread(move || {
+            let _ = tell.send(look::show(&path));
+        });
+        return match (asked, shown.await) {
+            (Ok(()), Ok(true)) => Ok(()),
+            _ => Err(Problem::new(
+                "local",
+                "Quick Look could not show this file.",
+            )),
+        };
+    }
+    let _ = (handle, look);
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let opened = tokio::process::Command::new(program)
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .map_err(|e| Problem::new("local", e.to_string()))?;
+    if !opened.success() && cfg!(target_os = "macos") {
+        return Err(Problem::new(
+            "local",
+            "No app on this Mac opens this kind of file. Drag it to your Mac instead.",
+        ));
+    }
+    Ok(())
+}
+
+fn forget_opened() {
+    // Opened files are read-only, which stops Windows from deleting them.
+    #[cfg(windows)]
+    for entry in std::fs::read_dir(opened_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        for file in std::fs::read_dir(entry.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if let Ok(meta) = file.metadata() {
+                let mut permissions = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                permissions.set_readonly(false);
+                let _ = std::fs::set_permissions(file.path(), permissions);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(opened_dir());
 }
 
 #[tauri::command]
@@ -655,6 +797,7 @@ fn cancel_transfer(app: State<'_, App>, transfer: String) {
 }
 
 pub fn run() {
+    forget_opened();
     tauri::Builder::default()
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
@@ -669,13 +812,18 @@ pub fn run() {
             rename_on_phone,
             delete_on_phone,
             thumbnail,
-            preview_phone,
+            open_from_phone,
             drag_files_out,
             copy_to_computer,
             forget_promises,
             copy_to_phone,
             cancel_transfer,
         ])
-        .run(tauri::generate_context!())
-        .expect("DroidFerry could not start");
+        .build(tauri::generate_context!())
+        .expect("DroidFerry could not start")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                forget_opened();
+            }
+        });
 }

@@ -46,6 +46,8 @@ pub struct Job<'a> {
     pub cancel: &'a CancelToken,
     /// (current file, bytes done, bytes in total)
     pub report: &'a (dyn Fn(&str, u64, u64) + Send + Sync),
+    /// (number of the file that starts now, files to copy in all)
+    pub file: &'a (dyn Fn(u64, u64) + Send + Sync),
 }
 
 impl Job<'_> {
@@ -259,8 +261,9 @@ pub async fn download(
     }
     let total = files.iter().map(|f| f.size).sum();
     let mut done = 0;
-    for file in &files {
+    for (n, file) in files.iter().enumerate() {
         job.check()?;
+        (job.file)(n as u64 + 1, files.len() as u64);
         let name = file.path.file_name().unwrap_or_default().to_string_lossy();
         let result = download_file(storage, file, &name, done, total, job).await;
         out.count(&name, result)?;
@@ -411,6 +414,11 @@ pub async fn upload(
     // `None` is a folder that could not be made: what belongs in it fails too.
     let mut stack = vec![Some(folder)];
     let mut done = 0;
+    let count = steps
+        .iter()
+        .filter(|s| matches!(s, Step::File { .. }))
+        .count() as u64;
+    let mut number = 0;
     for step in steps {
         job.check()?;
         let parent = *stack.last().expect("entering and leaving are balanced");
@@ -438,6 +446,8 @@ pub async fn upload(
                 None
             }
             Step::File { path, name, size } => {
+                number += 1;
+                (job.file)(number, count);
                 let result = match parent {
                     Some(parent) => {
                         let parent = parent_of(parent);

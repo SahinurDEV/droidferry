@@ -9,59 +9,92 @@
 </head>
 <body>
   <section id="welcome">
-    <img src="icon.svg" alt="" width="96" height="96">
-    <h1>Plug in your Android phone</h1>
-    <ol>
-      <li>Connect it with a USB cable that carries data.</li>
-      <li>Unlock the phone.</li>
-      <li>Open its USB notification and choose <b>File transfer</b>.</li>
-    </ol>
-    <div id="found"></div>
-    <div id="problem" role="alert" hidden></div>
-    <p id="looking" role="status"></p>
+    <div class="grip" data-tauri-drag-region></div>
+    <div class="intro">
+      <!-- What the phone shows, so that the right choice is easy to find. -->
+      <div class="handset" aria-hidden="true">
+        <div class="screen">
+          <div class="shade">
+            <div class="card"><b>Charging this device via USB</b><span>Tap for more options</span></div>
+          </div>
+          <div class="sheet">
+            <b>Use USB for</b>
+            <span class="opt pick">File transfer</span>
+            <span class="opt">USB tethering</span>
+            <span class="opt">MIDI</span>
+            <span class="opt">PTP</span>
+            <span class="opt none">No data transfer</span>
+          </div>
+          <i class="tap"></i>
+        </div>
+        <div class="cable"></div>
+      </div>
+      <div class="words">
+        <img src="icon.svg" alt="" width="56" height="56">
+        <h1 id="welcome-title">Plug in your Android phone</h1>
+        <ol id="steps">
+          <li>Connect it with a USB cable that carries data.</li>
+          <li>Unlock the phone.</li>
+          <li>Swipe down, tap the <b>USB</b> notification and choose <b>File transfer</b>.</li>
+        </ol>
+        <p id="looking" role="status"></p>
+        <div id="found"></div>
+        <div id="problem" role="alert" hidden></div>
+      </div>
+    </div>
     <button class="quiet" id="help">Phone not showing up?</button>
   </section>
 
   <main hidden>
-    <header>
-      <h1 id="phone-name"></h1>
-      <select id="storage" aria-label="Phone storage"></select>
-      <span id="free"></span>
-      <button class="quiet" id="disconnect">Disconnect</button>
-    </header>
-    <div class="bar">
-      <button id="up" aria-label="Go up one folder" title="Go up one folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V6M6 12l6-6 6 6"/></svg></button>
-      <nav id="crumbs" aria-label="Current folder"></nav>
-      <input id="filter" type="search" placeholder="Filter this folder" aria-label="Filter this folder">
-      <button id="view"></button>
-    </div>
-    <div class="bar">
-      <button id="new">New folder</button>
-      <button id="rename">Rename</button>
-      <button id="delete">Delete</button>
-      <span id="status"></span>
-    </div>
-    <div id="files" role="listbox" aria-multiselectable="true" aria-label="Files on the phone" tabindex="0"></div>
-    <footer>Drag files out to your Mac, or drop files here to put them on the phone.</footer>
+    <aside id="side">
+      <div class="grip" data-tauri-drag-region></div>
+      <div class="phone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>
+        <h1 id="phone-name"></h1>
+        <button id="disconnect" aria-label="Disconnect the phone" title="Disconnect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5l7 9H5zM5 18h14"/></svg></button>
+      </div>
+      <h2>Storage</h2>
+      <div id="storages"></div>
+      <h2>Folders</h2>
+      <nav id="places" aria-label="Folders on the phone"></nav>
+    </aside>
+    <section id="browser">
+      <div id="toolbar" data-tauri-drag-region>
+        <button id="back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button id="forward" aria-label="Forward" title="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <h2 id="title" data-tauri-drag-region></h2>
+        <div class="pair" role="group" aria-label="View">
+          <button id="as-grid" aria-label="Show as icons" title="Show as icons"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z"/></svg></button>
+          <button id="as-list" aria-label="Show as list" title="Show as list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        </div>
+        <button id="new" aria-label="New folder" title="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11.5v5M9.5 14h5"/></svg></button>
+        <button id="more" aria-label="Actions" title="Actions" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h.01M12 12h.01M16 12h.01"/></svg></button>
+        <input id="filter" type="search" placeholder="Search" aria-label="Search this folder">
+      </div>
+      <div id="files" role="listbox" aria-multiselectable="true" aria-label="Files on the phone" tabindex="0"></div>
+      <div id="pathbar">
+        <nav id="crumbs" aria-label="Current folder"></nav>
+        <span id="status"></span>
+      </div>
+    </section>
   </main>
 
   <section id="copies" aria-label="Copies" hidden>
-    <div class="line"><strong id="copies-title" role="status"></strong><button class="quiet" id="copies-button"></button></div>
+    <div class="line">
+      <strong id="copies-title" role="status"></strong>
+      <span id="copies-count"></span>
+      <button class="quiet" id="copies-button"></button>
+    </div>
     <ul id="jobs"></ul>
   </section>
-  <template id="water">
-    <div class="water" role="progressbar" aria-label="Copy progress" aria-valuemin="0" aria-valuemax="100">
-      <div class="wake"></div>
-      <svg class="ferry" viewBox="0 0 44 26" aria-hidden="true"><rect x="16" y="2" width="12" height="14" rx="2" fill="currentColor"/><path d="M2 14h40l-6 10H8z" fill="#ffc531"/></svg>
-    </div>
-  </template>
 
+  <div id="menu" role="menu" tabindex="-1" hidden></div>
   <div id="dropping" hidden></div>
   <div id="notice" role="status" hidden><span></span><button hidden></button></div>
 
   <dialog id="ask">
     <form method="dialog">
-      <h2></h2><p></p><input type="text" autocomplete="off" spellcheck="false">
+      <h2></h2><p></p>
       <menu><button value="no" type="button">Cancel</button><button value="yes" class="main"></button></menu>
     </form>
   </dialog>
@@ -75,9 +108,8 @@
     </ol>
     <p>Still nothing? Copy this list of what your computer sees on USB and send it with your report:</p>
     <textarea readonly rows="6" aria-label="USB report"></textarea>
-    <menu><button id="copy-report">Copy</button><button class="main" id="close-trouble">Close</button></menu>
+    <menu><button id="copy-report" autofocus>Copy</button><button class="main" id="close-trouble">Close</button></menu>
   </dialog>
-  <dialog id="preview"><figure><img alt=""><figcaption></figcaption></figure><button>Close</button></dialog>
 
   <script src="app.js"></script>
 </body>

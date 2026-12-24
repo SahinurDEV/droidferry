@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0
+
+A window that looks and works like Finder, and files that open straight from the phone.
+
+- **Open a file from the phone.** Double-click a video, a song, a picture or a document and it opens in its Mac app. Press Space to look at it in Quick Look. DroidFerry fetches the file first, so a big video takes a moment; the copy is removed when DroidFerry quits.
+- **A Finder-style window.** A sidebar with the phone's storage and its top folders, back and forward, a path bar at the bottom, and a list with Date Modified, Size and Kind.
+- **A menu under the pointer.** Right-click for Open, Quick Look, Rename, Delete, New Folder and sorting. The same menu is behind the ⋯ button.
+- **Rename and New Folder in place,** as in Finder: press Return on an item and type. The old dialog boxes are gone.
+- **Clearer copies.** The list says "Copying 2 of 5", each line has its number, a percentage and "File 3 of 12", and the bar moves while it works.
+- **The phone's USB choice, drawn.** While the phone is only charging, DroidFerry plays what to tap on the phone: the USB notification, then **File transfer**.
+- **Quicker to browse.** A folder that you opened before is shown at once and checked in the background.
+- Files can be dropped on a folder in the sidebar and on the path bar.
+- New keys: ⌘O open, Space Quick Look, Return rename, ⇧⌘N new folder, ⌘[ and ⌘] back and forward, ⌘1 and ⌘2 icons or list, ⌘F search.
+
+**Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications, replacing the old one. The app is not signed with a paid Apple certificate, so macOS blocks it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
+
 ## 0.5.0
 
 A list of copies, and copies that carry on where they stopped.

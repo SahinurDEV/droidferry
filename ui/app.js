@@ -12,31 +12,52 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// Drawings for a 64 by 64 box. They are fixed text, never anything from the phone.
+const PAGE = '<path class="page" d="M17 6h21l11 11v37a4 4 0 0 1-4 4H17a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4z"/><path class="fold" d="M38 6v7a4 4 0 0 0 4 4h7z"/>';
 const ICONS = {
-  folder: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
-  image: "M4 5h16v14H4zM4 16l4.5-4.5 4 4L16 12l4 4M15.5 9h.01",
-  video: "M4 5h16v14H4zM10 9l5 3-5 3z",
-  audio: "M9 17.5a2.5 2.5 0 1 1-2.5-2.5H9zM9 15V6l10-2v11M19 15.5a2.5 2.5 0 1 1-2.5-2.5H19z",
-  file: "M6 3h8l4 4v14H6zM14 3v4h4",
+  folder: '<path class="back" d="M6 15a4 4 0 0 1 4-4h13l6 6h25a4 4 0 0 1 4 4v6H6z"/><path class="front" d="M6 25a4 4 0 0 1 4-4h44a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z"/>',
+  image: PAGE + '<path class="mark" d="M19 47l8-11 6 7 4-4 8 8z"/><circle class="mark" cx="25" cy="29" r="3.2"/>',
+  video: PAGE + '<path class="mark" d="M25 27v19l16-9.5z"/>',
+  audio: PAGE + '<path class="mark" d="M27 28.5l13-3v15.3a4.2 4.2 0 1 1-3-4V29.5l-7 1.6v12.2a4.2 4.2 0 1 1-3-4z"/>',
+  file: PAGE + '<path class="rule" d="M21 30h21M21 37h21M21 44h13"/>',
+  named: PAGE,
+  boat: '<rect x="16" y="2" width="12" height="14" rx="2" fill="currentColor"/><path d="M2 14h40l-6 10H8z" fill="#ffc531"/>',
 };
 const KINDS = [
   ["image", /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif|dng)$/i],
   ["video", /\.(mp4|mkv|mov|avi|webm|3gp|m4v)$/i],
   ["audio", /\.(mp3|m4a|ogg|opus|flac|wav|aac)$/i],
 ];
-const PREVIEW = /\.(jpe?g|png|gif|webp|bmp|avif)$/i;
 const kindOf = (item) =>
   item.folder ? "folder" : (KINDS.find(([, re]) => re.test(item.name)) || ["file"])[0];
+const extOf = (name) => (/\.([a-z0-9]{1,5})$/i.exec(name) || ["", ""])[1].toUpperCase();
+function kindName(item) {
+  if (item.folder) return "Folder";
+  const [kind, ext] = [kindOf(item), extOf(item.name)];
+  return kind === "file" ? (ext ? `${ext} file` : "Document") : `${ext} ${kind}`;
+}
 
-function icon(kind) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", ICONS[kind]);
-  svg.append(path);
-  return svg;
+function svg(drawing, box = "0 0 64 64") {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  node.setAttribute("viewBox", box);
+  node.setAttribute("aria-hidden", "true");
+  node.innerHTML = drawing;
+  return node;
+}
+
+/** The picture for an item. A file of no known kind shows its ending. */
+function icon(item) {
+  const kind = kindOf(item);
+  const ext = kind === "file" ? extOf(item.name).slice(0, 4) : "";
+  const node = svg(ICONS[ext ? "named" : kind]);
+  if (ext) {
+    const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    text.setAttribute("x", "31");
+    text.setAttribute("y", "45");
+    text.textContent = ext;
+    node.append(text);
+  }
+  return node;
 }
 
 function bytes(n) {
@@ -71,33 +92,21 @@ function remember(key, value) {
   try { localStorage.setItem(key, value); } catch { /* only a convenience */ }
 }
 
-/** Ask for a name (when `value` is given) or a yes. Resolves to null on cancel. */
-function ask({ title, text = "", value, yes, danger = false }) {
+/** Ask for a yes. Resolves to false on cancel. */
+function ask({ title, text = "", yes, danger = false }) {
   const box = $("#ask");
-  const input = $("input", box);
   $("h2", box).textContent = title;
   $("p", box).textContent = text;
   $("p", box).hidden = !text;
-  input.hidden = value === undefined;
-  input.value = value ?? "";
-  input.setAttribute("aria-label", title);
   const ok = $("button[value=yes]", box);
   ok.textContent = yes;
   ok.className = danger ? "main danger" : "main";
   box.returnValue = "";
   $("button[value=no]", box).onclick = () => box.close("");
   box.showModal();
-  if (value === undefined) {
-    // Enter must not delete by accident.
-    (danger ? $("button[value=no]", box) : ok).focus();
-  } else {
-    const dot = value.lastIndexOf(".");
-    input.focus();
-    input.setSelectionRange(0, dot > 0 ? dot : value.length);
-  }
-  return new Promise((done) => {
-    box.onclose = () => done(box.returnValue === "yes" ? (value === undefined ? true : input.value) : null);
-  });
+  // Enter must not delete by accident.
+  (danger ? $("button[value=no]", box) : ok).focus();
+  return new Promise((done) => { box.onclose = () => done(box.returnValue === "yes"); });
 }
 
 // ---- The open folder ----
@@ -106,35 +115,50 @@ const list = $("#files");
 let phone = null; // what "connect" answered
 let phoneId = null; // null for the demo phone
 let storage = "";
-let trail = []; // [{ id, name }] below the storage root
+let trail = []; // [{ id, name }] below the storage root; never changed in place
+let past = []; // trails to go back to
+let future = [];
 let items = [];
 let shown = [];
+let roots = []; // the folders at the top of the storage, for the sidebar
 let selected = new Set();
 let cursor = -1;
 let anchor = 0;
 let sort = { key: "name", up: true };
 let view = recall("view", "grid");
 let loads = 0;
+const seen = new Map(); // folders that were read before: shown at once, then read again
 
 const here = () => trail.at(-1)?.id ?? "0";
 const store = () => phone?.storages.find((s) => s.id === storage);
 const hereName = () => trail.at(-1)?.name ?? store()?.name ?? "";
 const canReceive = () => !!phone?.can_upload && !!store()?.writable;
 const chosen = () => shown.filter((i) => selected.has(i.id));
+const print = (all) => all.map((i) => `${i.id}/${i.name}/${i.size}/${i.modified}`).join("\n");
 
 /** Reload the folder. Answers that arrive after a newer request are dropped. */
 async function load({ quiet = false, select } = {}) {
   const mine = ++loads;
-  drawCrumbs();
-  if (!quiet) list.replaceChildren(el("p", { className: "empty", textContent: "Loading…" }));
+  const key = `${storage}:${here()}`;
+  const known = seen.get(key);
+  drawFrame();
+  if (!quiet) {
+    if (known) { items = known; draw(); } else drawGhosts();
+  }
   let problem;
   try {
     const answer = await invoke("list_phone", { storage, folder: here() });
     if (mine !== loads) return;
-    items = answer;
+    seen.set(key, answer);
+    // Nothing changed since the last visit: leave what is on screen alone.
+    const same = !quiet && known && !select && print(known) === print(answer);
+    items = same ? known : answer;
+    if (!trail.length) drawPlaces(items);
+    if (same) return;
   } catch (e) {
     if (mine !== loads) return;
     if (e.code === "gone") return lost(e);
+    seen.delete(key);
     items = [];
     problem = messageOf(e);
   }
@@ -147,22 +171,84 @@ function enter() {
   $("#filter").value = "";
   selected.clear();
   cursor = -1;
+  closeMenu();
   return load();
 }
-function into(item) { trail.push({ id: item.id, name: item.name }); return enter(); }
-function up() { if (trail.pop()) enter(); }
+function go(next) {
+  past.push(trail);
+  future = [];
+  trail = next;
+  return enter();
+}
+const into = (item) => go([...trail, { id: item.id, name: item.name }]);
+function up() { if (trail.length) go(trail.slice(0, -1)); }
+function back() {
+  if (!past.length) return;
+  future.push(trail);
+  trail = past.pop();
+  enter();
+}
+function forward() {
+  if (!future.length) return;
+  past.push(trail);
+  trail = future.pop();
+  enter();
+}
 
-function drawCrumbs() {
-  const nav = $("#crumbs");
+/** A button that stands for a folder: files can be dropped on it. */
+function folderButton(id, name, names, onclick, ...inside) {
+  const button = el("button", { onclick, title: name }, ...inside);
+  button.dataset.folder = id;
+  button.dataset.name = name;
+  button.names = names;
+  return button;
+}
+
+/** Everything around the list: title, path, sidebar, buttons. */
+function drawFrame() {
+  $("#title").textContent = hereName();
+  $("#back").disabled = !past.length;
+  $("#forward").disabled = !future.length;
+  $("#as-grid").classList.toggle("on", view === "grid");
+  $("#as-list").classList.toggle("on", view !== "grid");
+  $("#new").hidden = !phone.can_create_folder || !canReceive();
   const parts = [{ id: "0", name: store().name }, ...trail];
-  nav.replaceChildren(...parts.flatMap(({ id, name }, i) => {
-    const button = el("button", { textContent: name, onclick: () => { trail.length = i; enter(); } });
-    button.dataset.folder = id;
-    button.dataset.depth = i;
+  $("#crumbs").replaceChildren(...parts.flatMap(({ id, name }, i) => {
+    const names = trail.slice(0, i).map((t) => t.name);
+    const button = folderButton(id, name, names, () => i < trail.length && go(trail.slice(0, i)),
+      i ? svg(ICONS.folder) : "", name);
     return i ? [el("span", { textContent: "›" }), button] : [button];
   }));
-  nav.scrollLeft = nav.scrollWidth;
-  $("#up").disabled = !trail.length;
+  $("#crumbs").scrollLeft = $("#crumbs").scrollWidth;
+  $("#storages").replaceChildren(...phone.storages.map((s) => {
+    const used = s.total ? Math.min(100, ((s.total - s.free) / s.total) * 100) : 0;
+    const bar = el("i");
+    bar.style.width = `${used}%`;
+    const button = folderButton("0", s.name, [], () => (s.id === storage ? trail.length && go([]) : useStorage(s.id)),
+      el("b", { textContent: s.name }),
+      el("span", { className: "meter" }, bar),
+      el("small", { textContent: s.total ? `${bytes(s.free)} free of ${bytes(s.total)}` : "" }));
+    // Only the open storage takes dropped files.
+    if (s.id !== storage) delete button.dataset.folder;
+    button.classList.toggle("here", s.id === storage && !trail.length);
+    return button;
+  }));
+  for (const b of $("#places").children) b.classList.toggle("here", b.dataset.folder === trail[0]?.id);
+}
+
+function drawPlaces(all) {
+  roots = all.filter((i) => i.folder && !i.hidden).sort((a, b) => byName.compare(a.name, b.name));
+  $("#places").replaceChildren(...roots.map((f) =>
+    folderButton(f.id, f.name, [f.name], () => go([{ id: f.id, name: f.name }]), svg(ICONS.folder), el("span", { textContent: f.name }))));
+  for (const b of $("#places").children) b.classList.toggle("here", b.dataset.folder === trail[0]?.id);
+}
+
+/** Grey shapes while a folder is read for the first time. */
+function drawGhosts() {
+  list.className = view;
+  list.replaceChildren(el("div", { className: "heads" }), ...Array.from({ length: 8 }, () =>
+    el("div", { className: "item ghost" }, el("span", { className: "icon" }), el("span", { className: "name" }))));
+  $("#status").textContent = "Reading the phone…";
 }
 
 function draw(problem) {
@@ -177,31 +263,38 @@ function draw(problem) {
   selected = new Set(chosen().map((i) => i.id));
   cursor = Math.min(cursor, shown.length - 1);
 
-  const head = (label, k) =>
+  const head = (label, k, className = k) =>
     el("button", {
-      className: k,
+      className,
       tabIndex: -1,
       textContent: label + (key === k ? (rising ? " ↑" : " ↓") : ""),
-      onclick: () => { sort = { key: k, up: key === k ? !rising : k === "name" }; draw(); },
+      onclick: () => sortBy(k),
     });
-  const empty = problem || (want ? "Nothing here matches the filter."
+  const empty = problem || (want ? "Nothing here matches the search."
     : canReceive() ? "This folder is empty. Drop files here to copy them to the phone." : "This folder is empty.");
   list.className = view;
   list.replaceChildren(
-    el("div", { className: "heads" }, head("Name", "name"), head("Size", "size"), head("Modified", "date")),
-    ...(shown.length ? shown.map(drawItem) : [el("p", { className: "empty", textContent: empty })]));
-  $("#view").textContent = view === "grid" ? "Show as list" : "Show as icons";
+    el("div", { className: "heads" }, head("Name", "name"), head("Date Modified", "date"), head("Size", "size"),
+      el("button", { className: "kind", tabIndex: -1, textContent: "Kind", disabled: true })),
+    ...(shown.length ? shown.map(drawItem) : [el("p", { className: "empty" }, svg(ICONS.folder), empty)]));
+  drawFrame();
   mark();
+}
+
+function sortBy(key) {
+  sort = { key, up: sort.key === key ? !sort.up : key === "name" };
+  draw();
 }
 
 function drawItem(item, i) {
   const kind = kindOf(item);
-  const pic = el("span", { className: "icon" }, icon(kind));
+  const pic = el("span", { className: "icon" }, icon(item));
   const node = el("div", { className: `item ${kind}`, title: item.name },
     pic,
     el("span", { className: "name", textContent: item.name }),
-    el("span", { className: "size", textContent: item.folder ? "" : bytes(item.size) }),
-    el("span", { className: "date", textContent: item.time ? dates.format(item.time) : "" }));
+    el("span", { className: "date", textContent: item.time ? dates.format(item.time) : "" }),
+    el("span", { className: "size", textContent: item.folder ? "--" : bytes(item.size) }),
+    el("span", { className: "kind", textContent: kindName(item) }));
   node.dataset.i = i;
   node.id = `item-${i}`;
   node.setAttribute("role", "option");
@@ -212,6 +305,7 @@ function drawItem(item, i) {
 function mark() {
   for (const node of list.querySelectorAll(".item")) {
     const i = Number(node.dataset.i);
+    if (!shown[i]) continue; // a folder that is being named
     const on = selected.has(shown[i].id);
     node.classList.toggle("on", on);
     node.classList.toggle("at", i === cursor);
@@ -222,10 +316,8 @@ function mark() {
   const some = chosen();
   const size = some.reduce((n, i) => n + (i.folder ? 0 : i.size), 0);
   $("#status").textContent = some.length
-    ? `${some.length} of ${count(shown.length)} selected${size ? `, ${bytes(size)}` : ""}`
+    ? `${some.length} of ${shown.length} selected${size ? `, ${bytes(size)}` : ""}`
     : count(shown.length);
-  $("#rename").hidden = some.length !== 1 || !phone.can_rename;
-  $("#delete").hidden = !some.length || !phone.can_delete;
 }
 
 function pick(i, { add = false, range = false } = {}) {
@@ -246,19 +338,20 @@ const itemAt = (node) => {
   const found = node?.closest?.("#files .item");
   return found ? shown[Number(found.dataset.i)] : undefined;
 };
+const typing = (e) => e.target.tagName === "INPUT";
 
 list.onclick = (e) => {
-  if (e.target.closest(".heads")) return;
+  if (e.target.closest(".heads") || typing(e)) return;
   const item = itemAt(e.target);
-  if (item) return pick(shown.indexOf(item), { add: e.ctrlKey || e.metaKey, range: e.shiftKey });
+  if (item) return pick(shown.indexOf(item), { add: MAC ? e.metaKey : e.ctrlKey, range: e.shiftKey });
   selected.clear();
   mark();
 };
-list.ondblclick = (e) => { const item = itemAt(e.target); if (item) open(item); };
+list.ondblclick = (e) => { const item = !typing(e) && itemAt(e.target); if (item) open(item); };
 list.onkeydown = (e) => {
   if (e.target !== list) return;
   const last = shown.length - 1;
-  const go = (i) => {
+  const move = (i) => {
     if (last < 0) return;
     pick(Math.max(0, Math.min(last, i)), { range: e.shiftKey });
     $(`#item-${cursor}`).scrollIntoView({ block: "nearest" });
@@ -269,59 +362,100 @@ list.onkeydown = (e) => {
     return second < 0 ? nodes.length : second;
   };
   const grid = view === "grid";
-  const ctrl = e.ctrlKey || e.metaKey;
-  // Finder's shortcuts: a Mac keyboard has no forward Delete key.
-  const finder = MAC && e.metaKey && { Backspace: remove, ArrowUp: up, ArrowDown: () => shown[cursor] && open(shown[cursor]) }[e.key];
-  const act = finder || {
-    ArrowDown: () => go(cursor < 0 ? 0 : cursor + (grid ? wide() : 1)),
-    ArrowUp: () => go(cursor - (grid ? wide() : 1)),
-    ArrowRight: grid && (() => go(cursor + 1)),
-    ArrowLeft: grid && (() => go(cursor - 1)),
-    Home: () => go(0),
-    End: () => go(last),
-    Enter: () => shown[cursor] && open(shown[cursor]),
-    Backspace: up,
+  const command = MAC ? e.metaKey : e.ctrlKey;
+  const one = () => (chosen().length === 1 ? chosen()[0] : shown[cursor]);
+  const openOne = () => one() && open(one());
+  // Finder's keys. A Mac keyboard has no forward Delete key, and Return renames.
+  const finder = command && {
+    Backspace: remove, ArrowUp: up, ArrowDown: openOne, o: openOne, r: () => load(), "[": back, "]": forward,
+    a: () => { selected = new Set(shown.map((i) => i.id)); mark(); },
+  }[e.key];
+  const act = finder || (!command && {
+    ArrowDown: () => move(cursor < 0 ? 0 : cursor + (grid ? wide() : 1)),
+    ArrowUp: () => move(cursor - (grid ? wide() : 1)),
+    ArrowRight: grid && (() => move(cursor + 1)),
+    ArrowLeft: grid && (() => move(cursor - 1)),
+    Home: () => move(0),
+    End: () => move(last),
+    Enter: MAC ? rename : openOne,
     Escape: () => { selected.clear(); mark(); },
     F5: () => load(),
     F2: rename,
     Delete: remove,
-    " ": () => cursor >= 0 && pick(cursor, { add: true }),
-    r: ctrl && (() => load()),
-    a: ctrl && (() => { selected = new Set(shown.map((i) => i.id)); mark(); }),
-  }[e.key];
+    " ": () => one() && open(one(), true),
+  }[e.key]);
   if (!act) return;
   e.preventDefault();
   act();
 };
 
-async function open(item) {
-  if (item.folder) return into(item);
-  if (!PREVIEW.test(item.name)) return notice("Only pictures can be previewed. Drag the file to your Mac to open it.");
-  try {
-    const src = await invoke("preview_phone", { storage, id: item.id });
-    const box = $("#preview");
-    $("img", box).src = src;
-    $("img", box).alt = item.name;
-    $("figcaption", box).textContent = `${item.name}, ${bytes(item.size)}`;
-    if (!box.open) box.showModal();
-  } catch (e) { complain(e); }
+/** Open a folder here, or a file on the computer: in its app, or with `look` in Quick Look. */
+function open(item, look = false) {
+  if (item.folder) return look ? undefined : into(item);
+  if (jobs.some((j) => active(j) && j.opens === item.id)) return;
+  copy({ title: item.name, command: "open_from_phone", args: { storage, id: item.id, look }, opens: item.id });
 }
 
-async function newFolder() {
-  const name = await ask({ title: "New folder", value: "New folder", yes: "Create folder" });
-  if (name === null) return;
-  try { await load({ quiet: true, select: [await invoke("new_phone_folder", { storage, folder: here(), name })] }); } catch (e) { complain(e); }
+/** Put a text box in place of an item's name. `done` gets the new name, or null. */
+function edit(node, value, done) {
+  const label = $(".name", node);
+  const input = el("input", { type: "text", value, spellcheck: false, autocomplete: "off" });
+  input.setAttribute("aria-label", "Name");
+  label.replaceWith(input);
+  node.scrollIntoView({ block: "nearest" });
+  input.focus();
+  const dot = value.lastIndexOf(".");
+  input.setSelectionRange(0, dot > 0 ? dot : value.length);
+  let over = false;
+  const end = (save) => {
+    if (over) return;
+    over = true;
+    const name = input.value.trim();
+    input.replaceWith(label);
+    list.focus();
+    done(save && name ? name : null);
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === "Enter") { e.preventDefault(); end(true); }
+    if (e.key === "Escape") { e.preventDefault(); end(false); }
+  };
+  input.onblur = () => end(true);
 }
 
-async function rename() {
+/** Like Finder: a new folder appears with its name ready to be typed over. */
+function newFolder() {
+  if (!phone?.can_create_folder || !canReceive() || list.querySelector("input")) return;
+  const taken = new Set(items.map((i) => i.name.toLowerCase()));
+  let name = "untitled folder";
+  for (let n = 2; taken.has(name); n++) name = `untitled folder ${n}`;
+  list.querySelector(".empty")?.remove();
+  const node = drawItem({ id: "", name, folder: true, size: 0 }, -1);
+  node.removeAttribute("id");
+  $(".heads", list).after(node);
+  const [folder, where] = [here(), storage];
+  edit(node, name, async (typed) => {
+    node.remove();
+    if (typed === null) return shown.length || draw();
+    try {
+      const made = await invoke("new_phone_folder", { storage: where, folder, name: typed });
+      if (folder === here() && where === storage) await load({ quiet: true, select: [made] });
+    } catch (e) { complain(e); shown.length || draw(); }
+  });
+}
+
+function rename() {
   const [item, more] = chosen();
   if (!item || more || !phone.can_rename) return;
-  const name = await ask({ title: "Rename", value: item.name, yes: "Rename" });
-  if (name === null || name === item.name) return;
-  try {
-    await invoke("rename_on_phone", { storage, id: item.id, name });
-    await load({ quiet: true });
-  } catch (e) { complain(e); }
+  const node = $(`#item-${shown.indexOf(item)}`);
+  if (!node || $("input", node)) return;
+  edit(node, item.name, async (name) => {
+    if (name === null || name === item.name) return;
+    try {
+      await invoke("rename_on_phone", { storage, id: item.id, name });
+      await load({ quiet: true, select: [item.id] });
+    } catch (e) { complain(e); }
+  });
 }
 
 async function remove() {
@@ -329,8 +463,8 @@ async function remove() {
   if (!some.length || !phone.can_delete) return;
   const what = some.length === 1 ? `"${some[0].name}"` : count(some.length);
   const text = some.some((i) => i.folder)
-    ? "Folders are deleted with everything inside them. This cannot be undone."
-    : "This cannot be undone.";
+    ? "Folders are deleted with everything inside them. The phone has no Trash: this cannot be undone."
+    : "The phone has no Trash: this cannot be undone.";
   if (!(await ask({ title: `Delete ${what} from the phone?`, text, yes: "Delete", danger: true }))) return;
   try {
     await invoke("delete_on_phone", { storage, ids: some.map((i) => i.id) });
@@ -339,6 +473,88 @@ async function remove() {
   await load({ quiet: true });
   refreshSpace();
 }
+
+function setView(next) {
+  view = next;
+  remember("view", view);
+  draw();
+}
+
+// ---- The menu under the pointer ----
+
+const menuBox = $("#menu");
+const key = (mac, other = "") => (MAC ? mac : other);
+
+/** What can be done with the selection, as [label, action, { keys, off }] or null for a line. */
+function actions() {
+  const some = chosen();
+  const [one] = some;
+  const single = some.length === 1;
+  const out = [];
+  if (some.length) {
+    out.push(["Open", () => open(one), { off: !single, keys: key("⌘O") }]);
+    if (single && !one.folder) out.push(["Quick Look", () => open(one, true), { keys: "Space" }]);
+    out.push(null);
+    if (phone.can_rename) out.push(["Rename", rename, { off: !single, keys: key("↩", "F2") }]);
+    if (phone.can_delete) out.push([single ? "Delete" : `Delete ${some.length} Items`, remove, { keys: key("⌘⌫", "Del") }]);
+    out.push(null);
+  }
+  if (phone.can_create_folder && canReceive()) out.push(["New Folder", newFolder, { keys: key("⇧⌘N") }]);
+  out.push(["Refresh", () => load(), { keys: key("⌘R", "F5") }], null,
+    [view === "grid" ? "Show as List" : "Show as Icons", () => setView(view === "grid" ? "list" : "grid")],
+    ...[["Name", "name"], ["Date Modified", "date"], ["Size", "size"]].map(([label, k]) =>
+      [`Sort by ${label}`, () => sortBy(k), { keys: sort.key === k ? "✓" : "" }]));
+  return out;
+}
+
+function showMenu(x, y, entries) {
+  menuBox.replaceChildren(...entries.map((entry) => {
+    if (!entry) return el("hr");
+    const [label, action, { keys = "", off = false } = {}] = entry;
+    const button = el("button", { disabled: off, onclick: () => { closeMenu(); action(); } },
+      el("span", { textContent: label }), el("kbd", { textContent: keys }));
+    button.setAttribute("role", "menuitem");
+    return button;
+  }));
+  menuBox.hidden = false;
+  menuBox.style.left = `${Math.max(4, Math.min(x, innerWidth - menuBox.offsetWidth - 4))}px`;
+  menuBox.style.top = `${Math.max(4, Math.min(y, innerHeight - menuBox.offsetHeight - 4))}px`;
+  menuBox.focus();
+}
+
+function closeMenu() {
+  if (menuBox.hidden) return;
+  menuBox.hidden = true;
+  list.focus();
+}
+
+menuBox.onkeydown = (e) => {
+  const all = [...menuBox.querySelectorAll("button:not(:disabled)")];
+  const at = all.indexOf($(".at", menuBox));
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === "Escape") return closeMenu();
+  if (e.key === "Enter") return all[at]?.click();
+  if (!step) return;
+  all[at]?.classList.remove("at");
+  all[(at + step + all.length) % all.length]?.classList.add("at");
+};
+window.addEventListener("mousedown", (e) => { if (!e.target.closest("#menu, #more")) closeMenu(); }, true);
+window.addEventListener("blur", closeMenu);
+window.addEventListener("resize", closeMenu);
+list.addEventListener("scroll", closeMenu);
+
+window.addEventListener("contextmenu", (e) => {
+  if (typing(e)) return;
+  e.preventDefault();
+  if (!phone || !e.target.closest("#files") || $("dialog[open]")) return;
+  const item = itemAt(e.target);
+  if (!item) selected.clear();
+  else if (!selected.has(item.id)) pick(shown.indexOf(item));
+  mark();
+  showMenu(e.clientX, e.clientY, actions());
+});
 
 // ---- Thumbnails ----
 
@@ -375,19 +591,22 @@ async function drawPictures() {
 
 // Every copy, as { id, title, command, args, where, phone, state, ... }. They
 // run one at a time, because a phone answers one question at a time. The state
-// is "waiting", "running", "done" or "failed".
+// is "waiting", "running", "done" or "failed". A file that is opened from the
+// phone is fetched first, so it is a job too; it has `opens`.
 const jobs = [];
 let copying = null; // the job that runs now
 let copies = 0;
+let finished = 0; // since the list was last idle: gives each job its number
 let tidy;
 const active = (job) => job.state === "waiting" || job.state === "running";
+const baseName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 function copyToPhone(paths, folder = { id: here(), name: hereName(), names: trail.map((t) => t.name) }) {
   if (!paths.length) return notice("That app does not hand over a file. Drag it to the desktop first, then drop it here.");
   if (!phone) return notice("Connect a phone first, then drop the files again.");
   if (!canReceive()) return notice("This phone storage is read-only.");
   copy({
-    title: `${count(paths.length)} to ${folder.name}`,
+    title: `${paths.length === 1 ? baseName(paths[0]) : count(paths.length)} to ${folder.name}`,
     command: "copy_to_phone",
     args: { storage, folder: folder.id, paths },
     folder,
@@ -396,7 +615,11 @@ function copyToPhone(paths, folder = { id: here(), name: hereName(), names: trai
 }
 
 function copy(job) {
-  jobs.push(Object.assign(job, { id: String(++copies), state: "waiting", phone: phone.name }));
+  if (!jobs.some(active)) finished = 0;
+  Object.assign(job, { id: String(++copies), state: "waiting", phone: phone.name });
+  // What the user wants to look at now does not wait behind the copies.
+  const first = job.opens ? jobs.findIndex((j) => j.state === "waiting") : -1;
+  jobs.splice(first < 0 ? jobs.length : first, 0, job);
   runCopies();
 }
 
@@ -407,10 +630,11 @@ async function runCopies() {
   let job;
   while (phone && (job = jobs.find((j) => j.state === "waiting" && j.phone === phone.name))) {
     copying = job;
-    Object.assign(job, { state: "running", file: "Preparing…", done: 0, total: 0, marks: [] });
+    Object.assign(job, { state: "running", file: "Preparing…", done: 0, total: 0, number: 0, count: 0, marks: [] });
     drawJobs();
     await run(job);
     copying = null;
+    if (job.state !== "waiting") finished++;
     drawJobs();
   }
   drawPictures();
@@ -427,7 +651,7 @@ async function run(job) {
     const time = performance.now();
     job.marks.push([time, now.done]);
     while (job.marks.length > 2 && job.marks[1][0] < time - 5000) job.marks.shift();
-    drawProgress(job);
+    paint(job);
   };
   try {
     if (job.stale) await locate(job);
@@ -443,6 +667,7 @@ async function run(job) {
     } else Object.assign(job, { state: "failed", result: null, problem: messageOf(e) });
   }
   if (job.folder && phone) {
+    seen.delete(`${job.args.storage}:${job.folder.id}`);
     if (job.folder.id === here() && job.args.storage === storage) load({ quiet: true, select: job.result?.made });
     refreshSpace();
   }
@@ -478,7 +703,7 @@ function forget(job) {
 }
 
 function drop(...gone) {
-  for (const job of gone) jobs.splice(jobs.indexOf(job), 1);
+  for (const job of gone) if (jobs.includes(job)) jobs.splice(jobs.indexOf(job), 1);
   drawJobs();
 }
 
@@ -494,6 +719,7 @@ function cancel(job) {
 }
 
 function retry(job) {
+  if (!jobs.some(active)) finished = 0;
   job.state = "waiting";
   runCopies();
 }
@@ -507,19 +733,28 @@ function left(seconds) {
 }
 
 function noteOf(job) {
-  if (job.state === "waiting") return phone?.name === job.phone ? "Waiting" : `Waits for ${job.phone}`;
+  if (job.state === "waiting") {
+    if (phone?.name !== job.phone) return `Waits for ${job.phone}`;
+    return jobs.find((j) => j.state === "waiting" && j.phone === job.phone) === job && copying ? "Next" : "Waiting";
+  }
   if (job.state === "running") {
     if (job.cancelled) return "Stopping…";
-    if (!job.total) return job.file;
+    if (!job.total) return job.opens ? "Getting it from the phone…" : job.file;
     const [from, at] = [job.marks[0], job.marks.at(-1)];
     const speed = at[0] - from[0] > 1000 ? ((at[1] - from[1]) / (at[0] - from[0])) * 1000 : 0;
-    return [job.file, `${bytes(job.done)} of ${bytes(job.total)}`, speed && `${bytes(speed)}/s`, speed && left((job.total - job.done) / speed)]
-      .filter(Boolean).join(" · ");
+    return [
+      job.opens ? "Getting it from the phone" : job.count > 1 && `File ${job.number} of ${job.count}`,
+      !job.opens && job.file,
+      `${bytes(job.done)} of ${bytes(job.total)}`,
+      speed && `${bytes(speed)}/s`,
+      speed && left((job.total - job.done) / speed),
+    ].filter(Boolean).join(" · ");
   }
   const result = job.result;
   if (!result) return job.problem;
   const [bad] = result.failed;
   if (bad) return `${count(result.failed.length, "file")} did not go. ${bad.name}: ${bad.message}`;
+  if (job.opens) return job.args.look ? "Shown in Quick Look" : `Opened on your ${MAC ? "Mac" : "computer"}`;
   if (!result.copied) return result.skipped ? "Already there, nothing to copy" : "Done";
   return `Copied ${count(result.copied, "file")}${result.skipped ? `, ${result.skipped} already there` : ""}`;
 }
@@ -528,42 +763,64 @@ const percentOf = (job) => (job.total ? (job.done / job.total) * 100 : 0);
 
 function drawJobs() {
   const busy = jobs.filter(active).length;
+  const all = finished + busy;
   $("#copies").hidden = !jobs.length;
   $("#copies-title").textContent = busy
-    ? copying ? `Copying${busy > 1 ? `, ${busy - 1} more waiting` : ""}` : "Copies wait for the phone"
-    : jobs.some((j) => j.state === "failed") ? "Some files did not go" : "Copies finished";
+    ? copying ? `${copying.opens ? "Opening" : "Copying"}${all > 1 ? ` ${finished + 1} of ${all}` : ""}` : "Copies wait for the phone"
+    : jobs.some((j) => j.state === "failed") ? "Some files did not go" : "All done";
+  $("#copies-count").textContent = busy > 1 && copying ? `${busy - 1} waiting` : "";
   $("#copies-button").textContent = busy ? "Cancel all" : "Clear";
   const rank = ["running", "waiting", "failed", "done"];
-  $("#jobs").replaceChildren(...[...jobs].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state)).map(drawJob));
+  const order = [...jobs].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state));
+  // Rows stay what they are, so that what moves on them is not started again.
+  const box = $("#jobs");
+  let waiting = finished + (copying ? 1 : 0);
+  order.forEach((job, i) => {
+    job.badge = { running: finished + 1, done: "✓", failed: "!" }[job.state] ?? (phone?.name === job.phone ? ++waiting : "…");
+    const row = rowOf(job);
+    if (box.children[i] !== row) box.insertBefore(row, box.children[i] ?? null);
+    paint(job);
+  });
+  while (box.children.length > order.length) box.lastChild.remove();
 }
 
-function drawJob(job) {
+function rowOf(job) {
+  if (job.row) return job.row;
+  const track = el("div", { className: "track" }, el("div", { className: "fill" }), svg(ICONS.boat, "0 0 44 26"));
+  track.lastChild.setAttribute("class", "boat");
+  track.setAttribute("role", "progressbar");
+  track.setAttribute("aria-label", "Progress");
+  job.row = el("li", {},
+    el("span", { className: "badge" }),
+    el("div", { className: "job-line" },
+      el("strong", { textContent: job.opens ? `Open ${job.title}` : job.title }),
+      el("span", { className: "percent" }),
+      el("button", { className: "retry", textContent: "Retry", onclick: () => retry(job) }),
+      el("button", { className: "x", textContent: "×", onclick: () => cancel(job) })),
+    track,
+    el("div", { className: "note" }));
+  return job.row;
+}
+
+/** Bring a job's row up to date. */
+function paint(job) {
+  const row = job.row;
+  if (!row) return;
+  if (row.className !== job.state) row.className = job.state;
   const note = noteOf(job);
-  const x = el("button", { className: "x", textContent: "×", onclick: () => cancel(job) });
-  x.setAttribute("aria-label", active(job) ? `Cancel ${job.title}` : `Remove ${job.title} from the list`);
+  Object.assign($(".note", row), { textContent: note, title: note });
+  $(".badge", row).textContent = job.badge;
+  const running = job.state === "running";
+  $(".percent", row).textContent = running && job.total ? `${Math.floor(percentOf(job))}%` : "";
+  $(".retry", row).hidden = job.state !== "failed";
+  const x = $(".x", row);
   x.title = active(job) ? "Cancel this copy" : "Remove from the list";
+  x.setAttribute("aria-label", active(job) ? `Cancel ${job.title}` : `Remove ${job.title} from the list`);
   x.disabled = !!job.cancelled;
-  const row = el("li", { className: job.state },
-    el("div", { className: "line" },
-      el("strong", { textContent: job.title }),
-      el("span", { className: "note", textContent: note, title: note }),
-      ...(job.state === "failed" ? [el("button", { textContent: "Retry", onclick: () => retry(job) })] : []),
-      x));
-  if (job.state === "running") {
-    row.append($("#water").content.cloneNode(true));
-    $(".water", row).style.setProperty("--done", `${percentOf(job)}%`);
-  }
-  job.row = row;
-  return row;
-}
-
-function drawProgress(job) {
-  if (!job.row.isConnected) return;
-  const note = noteOf(job);
-  Object.assign($(".note", job.row), { textContent: note, title: note });
-  const water = $(".water", job.row);
-  water.style.setProperty("--done", `${percentOf(job)}%`);
-  water.setAttribute("aria-valuenow", Math.round(percentOf(job)));
+  const track = $(".track", row);
+  track.classList.toggle("unknown", !job.total);
+  track.style.setProperty("--done", `${percentOf(job)}%`);
+  track.setAttribute("aria-valuenow", Math.round(percentOf(job)));
 }
 
 // ---- Dragging files out to the computer ----
@@ -573,7 +830,7 @@ let draggingOut = false;
 let outgoing; // where on the phone the dragged files are
 
 list.addEventListener("mousedown", (e) => {
-  const item = e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && itemAt(e.target);
+  const item = e.button === 0 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !typing(e) && itemAt(e.target);
   grab = item ? { item, x: e.clientX, y: e.clientY } : null;
 });
 window.addEventListener("mouseup", () => (grab = null));
@@ -605,7 +862,7 @@ listen("file-promised", ({ payload }) => {
     promised = [];
     const job = { command: "copy_to_computer", args: { storage: files[0].storage, files }, where: outgoing };
     if (!phone) return forget(job);
-    job.title = `${count(files.length)} to ${files[0].path.split("/").at(-2) || "your Mac"}`;
+    job.title = `${files.length === 1 ? files[0].name : count(files.length)} to ${files[0].path.split("/").at(-2) || "your Mac"}`;
     copy(job);
   }, 120);
 });
@@ -628,11 +885,10 @@ function targetAt({ x, y }) {
   const names = trail.map((t) => t.name);
   if (item?.folder)
     return { id: item.id, name: item.name, names: [...names, item.name], node: node.closest(".item"), opens: () => into(item) };
-  const crumb = node?.closest?.("#crumbs button");
-  if (crumb && crumb.dataset.folder !== here()) {
-    names.length = Number(crumb.dataset.depth);
-    return { id: crumb.dataset.folder, name: crumb.textContent, names, node: crumb, opens: () => crumb.click() };
-  }
+  // The path at the bottom and the folders in the sidebar take files too.
+  const spot = node?.closest?.("[data-folder]");
+  if (spot && spot.dataset.folder !== here())
+    return { id: spot.dataset.folder, name: spot.dataset.name, names: spot.names, node: spot, opens: () => spot.click() };
   return { id: here(), name: hereName(), names, node: list };
 }
 
@@ -682,19 +938,22 @@ function show(info, id) {
   $("#welcome").hidden = !!info;
   loads++;
   letGo();
+  closeMenu();
   pictures.clear();
   pictureQueue = [];
+  seen.clear();
   if (!info) {
-    // What still has to be copied waits for the phone to come back.
+    // What still has to be copied waits for the phone to come back. A file
+    // that was only to be looked at does not.
     for (const job of jobs.filter(active)) {
       job.stale = true;
       if (job.state === "waiting") forget(job);
+      if (job.opens) jobs.splice(jobs.indexOf(job), 1);
     }
     return drawJobs();
   }
   $("#phone-name").textContent = info.name;
-  $("#storage").hidden = info.storages.length < 2;
-  $("#storage").replaceChildren(...info.storages.map((s) => el("option", { value: s.id, textContent: s.name })));
+  $("#phone-name").title = info.name;
   useStorage(info.storages[0].id);
   runCopies();
 }
@@ -702,20 +961,17 @@ function show(info, id) {
 function useStorage(id) {
   storage = id;
   trail = [];
-  drawSpace();
-  $("#new").hidden = !phone.can_create_folder;
+  past = [];
+  future = [];
+  $("#places").replaceChildren();
   list.focus();
   return enter();
 }
 
-function drawSpace() {
-  const s = store();
-  $("#free").textContent = s?.total ? `${bytes(s.free)} free of ${bytes(s.total)}` : "";
-}
 async function refreshSpace() {
   try {
     const { storages } = await invoke("phone_info");
-    if (phone) { phone.storages = storages; drawSpace(); }
+    if (phone) { phone.storages = storages; drawFrame(); }
   } catch { /* the next listing reports it */ }
 }
 
@@ -738,9 +994,11 @@ function problem(e, id) {
       " macOS often takes phones for Photos. Quit Photos, Image Capture and Android File Transfer, or let DroidFerry stop the macOS camera service (ptpcamerad). macOS starts it again by itself. After this, DroidFerry does it for you.",
       el("br"),
       el("button", {
+        className: "main",
         textContent: "Stop it and connect",
         onclick: () => connect(id, true),
       }));
+    $("button", box).focus();
   } else box.append(" Close other programs that show the phone's files, then try again.");
 }
 
@@ -768,12 +1026,14 @@ async function connect(id, takeOver = false) {
 }
 
 function drawLooking({ phones, charging, iphone }) {
+  const only = !phones.length && charging.length > 0;
+  $("#welcome").classList.toggle("charging", only);
+  $("#welcome-title").textContent = only ? `${charging[0]} is only charging` : "Plug in your Android phone";
   $("#looking").textContent = phones.length ? ""
-    : charging.length
-      ? `${charging[0]} is plugged in, but it is only charging. On the phone, swipe down, tap the USB notification and choose File transfer. DroidFerry then opens it by itself.`
+    : only ? "Choose File transfer on the phone, as shown here. Some phones call it Transfer files or MTP. DroidFerry then opens the phone by itself."
       : iphone ? "An iPhone or iPad is plugged in. DroidFerry is for Android phones; use Finder for an iPhone."
-      : "Looking for your phone… No phone on USB yet.";
-  $("#looking").classList.toggle("found", !phones.length && !!charging.length);
+        : "Looking for your phone…";
+  $("#looking").classList.toggle("searching", !phones.length && !only && !iphone);
 }
 
 const tried = new Set(); // phones that were already connected to by themselves
@@ -811,29 +1071,44 @@ $("#help").onclick = async () => {
   text.value = "Reading USB…";
   $("#copy-report").textContent = "Copy";
   $("#trouble").showModal();
+  $("#copy-report").focus();
   text.value = await invoke("usb_report").catch(messageOf);
 };
 $("#copy-report").onclick = () => {
   $("#trouble textarea").select();
   // A notice would be hidden behind this dialog.
   $("#copy-report").textContent = document.execCommand("copy") ? "Copied" : "Press ⌘C to copy";
+  $("#copy-report").focus();
 };
 $("#close-trouble").onclick = () => $("#trouble").close();
 $("#disconnect").onclick = () => { invoke("disconnect"); show(null); };
-$("#storage").onchange = (e) => useStorage(e.target.value);
-$("#up").onclick = up;
+$("#back").onclick = back;
+$("#forward").onclick = forward;
 $("#filter").oninput = () => draw();
-$("#view").onclick = () => { view = view === "grid" ? "list" : "grid"; remember("view", view); draw(); };
+$("#as-grid").onclick = () => setView("grid");
+$("#as-list").onclick = () => setView("list");
 $("#new").onclick = newFolder;
-$("#rename").onclick = rename;
-$("#delete").onclick = remove;
+$("#more").onclick = () => {
+  if (!menuBox.hidden) return closeMenu();
+  const { left, bottom } = $("#more").getBoundingClientRect();
+  showMenu(left, bottom + 4, actions());
+};
 $("#copies-button").onclick = () => {
   const busy = jobs.some(active);
   for (const job of [...jobs]) if (!busy || active(job)) cancel(job);
 };
-$("#preview button").onclick = () => $("#preview").close();
-$("#preview").onclose = () => $("#preview img").removeAttribute("src");
-window.addEventListener("contextmenu", (e) => { if (!e.target.closest("input")) e.preventDefault(); });
+// Keys that work wherever the pointer is, as in Finder.
+window.addEventListener("keydown", (e) => {
+  if (!phone || !(MAC ? e.metaKey : e.ctrlKey) || $("dialog[open]") || !menuBox.hidden) return;
+  const act = {
+    N: e.shiftKey && newFolder, n: e.shiftKey && newFolder,
+    f: () => $("#filter").focus(),
+    1: () => setView("grid"), 2: () => setView("list"),
+  }[e.key];
+  if (!act) return;
+  e.preventDefault();
+  act();
+});
 
 (async () => {
   if (await invoke("wants_demo")) await connect(null);

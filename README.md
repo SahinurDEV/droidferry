@@ -16,7 +16,7 @@ One download for every Mac: Apple Silicon and Intel, macOS 10.15 Catalina or new
 
 </div>
 
-![Four photos dragged from the phone to the Mac's desktop](assets/screenshot.png)
+![The phone's camera folder in DroidFerry, with a sidebar of its folders](assets/screenshot.png)
 
 Windows can open an Android phone in its file manager. A Mac cannot, and Google's Android File Transfer has been discontinued. DroidFerry fills that gap: a small, free, open source app that shows your phone's files. Drag files in, drag files out.
 
@@ -32,20 +32,21 @@ Nothing needs to be installed on the phone. There is no account, no ads and no t
 
 1. Use a USB cable that carries data. Some charging cables do not.
 2. Unlock the phone.
-3. Open its USB notification and choose **File transfer**.
+3. Swipe down, tap its USB notification and choose **File transfer**.
 
-DroidFerry connects by itself. If the phone is only charging, DroidFerry says so.
+DroidFerry connects by itself. If the phone is only charging, DroidFerry says so and shows what to tap.
 
 ## What it does
 
 - **Drop from anywhere.** Drag files or whole folders from Finder or the desktop onto a phone folder. Drop on empty space to use the open folder, or hold over a folder for a moment to open it.
 - **Drag back out.** Drag files or folders from the phone to the desktop, a Finder window, or an app that takes files.
-- **A list of copies.** Each copy has its own line with progress, speed and time left. Cancel one and the others go on.
+- **Open files straight from the phone.** Double-click a video, a song, a picture or a document to open it in its Mac app, or press Space for Quick Look.
+- **A list of copies.** Each copy has its own line with its number, progress, speed and time left. Cancel one and the others go on.
 - **Copies carry on where they stopped.** Copy a folder again and only what is missing is copied. If the cable comes out, plug it in again and the copies go on by themselves. If a file fails, the others still go, and Retry sends only the ones that did not.
 - **Your files are safe.** Nothing is overwritten: a file with the same name and size is left alone, and a different file with the same name is copied as `photo (1).jpg`. A download that stops never leaves half a file under its real name.
-- **See what you have,** with photo thumbnails and previews, icons or a list, filter and sort.
-- **Tidy up the phone:** create, rename and delete.
-- **Feels at home,** with light and dark mode and Finder's shortcuts (⌘↑, ⌘↓, ⌘⌫).
+- **Looks like Finder.** A sidebar with the phone's folders, back and forward, a path bar, icons or a list, photo thumbnails, search and sort.
+- **Tidy up the phone** from the right-click menu: New Folder, Rename and Delete, with names typed in place.
+- **Feels at home,** with light and dark mode and Finder's shortcuts (⌘O, Space, Return, ⌘⌫, ⇧⌘N, ⌘↑, ⌘[).
 
 ## Roadmap
 
@@ -55,6 +56,8 @@ DroidFerry connects by itself. If the phone is only charging, DroidFerry says so
 - [x] Carry on by itself after the cable was out
 - [x] Retry the files that did not go
 - [x] Time left
+- [x] Open files straight from the phone, and Quick Look
+- [x] A Finder-style window with a sidebar and a right-click menu
 - [ ] Pause and resume the whole list
 - [ ] Carry on in the middle of a big file (phone to Mac)
 - [ ] Ask what to do when a name is taken: skip, keep both or replace

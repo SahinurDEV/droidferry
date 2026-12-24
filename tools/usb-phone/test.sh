@@ -4,7 +4,7 @@
 # Protection must be off. Screenshots and logs go to the folder in $1.
 set -u
 out=$(mkdir -p "$1" && cd "$1" && pwd); cd "$(dirname "$0")"; w=/tmp/usb-phone; fails=0
-mkdir -p $w/phone/{DCIM/Camera,Documents,Download} $w/received $w/send/{Trip,Big}
+mkdir -p $w/phone/{DCIM/Camera,Documents,Download} $w/received $w/send/{Trip,Big}; opened=$(getconf DARWIN_USER_TEMP_DIR)DroidFerry-opened
 cp ../../src-tauri/demo/*.jpg $w/phone/DCIM/Camera/
 cp ../../src-tauri/demo/river-morning.jpg $w/send/photo.jpg
 head -c 40000000 /dev/urandom > $w/send/Trip/video.bin; head -c 1024 /dev/urandom > $w/send/Trip/exactly-1024.bin; echo hi > $w/send/Trip/note.txt
@@ -18,8 +18,10 @@ wait_for() { for _ in $(seq ${tries:-60}); do "$@" >/dev/null 2>&1 && return 0; 
 long_wait() { tries=360 wait_for "$@"; }
 ops() { grep -cE "op=($1)" "$out/phone.log"; } # how often the Mac asked the phone for this
 owner() { ioreg -c IOUSBHostInterface -r -l -w0 | grep -A40 'MTP@0' | grep -q "UsbExclusiveOwner.*$1"; }
-# Points in the window, which is always put at 380,40 with size 640x600.
-stop_button=${STOP_BUTTON:-"581 544"}; dcim="466 277"; download="728 277"; empty="700 500"; storage="529 153"; help="700 544"; copy_report="850 545"
+key() { osascript -e "tell application \"System Events\" to $*"; }
+# Points in the window, which is always put at 380,40 with size 640x600. The sidebar is 168 wide
+# and the toolbar 52 high; icons are in four columns of 107.5 with 6 between them.
+dcim="614 146"; download="841 146"; fourth="954 146"; empty="800 420"; storage="464 165"; help="700 613"; new_folder="860 437"; delete="761 393"
 
 echo unplugged > $w/state
 sudo $w/usb_phone $w/state $w/phone $w/received > "$out/phone.log" 2>&1 &
@@ -27,7 +29,7 @@ sleep 1; open /Applications/DroidFerry.app; sleep 4
 osascript -e 'tell application "System Events" to tell process "droidferry" to set position of window 1 to {380, 40}' -e 'tell application "System Events" to tell process "droidferry" to set size of window 1 to {640, 600}'
 sleep 1; shot 1-no-phone
 echo charging > $w/state; sleep 4; shot 2-charging-only
-$w/mouse click $help; sleep 1; $w/mouse click $copy_report; sleep 1; shot 2b-help
+$w/mouse click $help; sleep 1; key "key code 49"; sleep 1; shot 2b-help # the Copy button has the keyboard
 check "the USB report names the phone" grep -q "Simulated Pixel" <(pbpaste)
 osascript -e 'tell application "System Events" to key code 53' # Escape
 echo locked > $w/state; sleep 5; shot 2c-locked
@@ -39,9 +41,21 @@ echo unplugged > $w/state; sleep 5
 (while [ ! -e $w/stop ]; do $w/ptpcamerad; sleep 0.7; done) > "$out/camera.log" 2>&1 &
 echo files > $w/state; wait_for owner ptpcamerad; sleep 3; shot 3-camera-service-has-it
 check "the camera service took the phone" owner ptpcamerad
-$w/mouse click $stop_button
+key "key code 49" # the button has the keyboard
 check "DroidFerry took the phone back" wait_for owner droidferry
 sleep 2; shot 4-connected
+
+# The menu under the pointer: a new folder, a new name for it, and away with it.
+$w/mouse right $empty; sleep 1; shot 4a-menu
+$w/mouse click $new_folder; sleep 1; shot 4b-new-folder
+key 'keystroke "Holiday"'; key "key code 36"
+check "a new folder was made from the menu" wait_for test -d $w/received/Holiday
+sleep 1; $w/mouse click $fourth; sleep 0.5; key "key code 36"; sleep 0.5; key 'keystroke "Trips"'; shot 4c-renaming; key "key code 36"
+check "Return gave the folder a new name" wait_for grep -q "phone renamed Holiday to Trips" "$out/phone.log"
+sleep 1; before=$(ops 100b); key "key code 51 using command down"; sleep 1; shot 4d-delete-asks
+$w/mouse click $delete
+check "the folder was deleted after asking" wait_for test "$(ops 100b)" -gt "$before"
+sleep 1; shot 4e-deleted
 
 # Real drags from Finder. A drag first goes to the right, and Finder opens folders that
 # files are dragged over, so no folder has anything to its left.
@@ -101,29 +115,45 @@ tell application "Finder"
   set bounds of w to {10, 60, 370, 400}
 end tell
 S
-sleep 1; $w/mouse click 900 500; $w/mouse click $storage; sleep 1
+sleep 1; $w/mouse click $empty; $w/mouse click $storage; sleep 1
 osascript -e 'tell application "Finder" to activate'; sleep 1 # the drag must also work from a window behind
 $w/mouse drag $download 200 250 "screencapture -x -C '$out/10-phone-folder-over-finder.png'"
 check "phone folder dragged into a Finder window arrived whole" long_wait diff -r $w/received/Download $w/inbox/Download
 sleep 1; shot 11-phone-folder-arrived
 before=$(ops "1009|101b|95c1")
-$w/mouse click 900 500; sleep 0.5; $w/mouse drag $download 300 330; sleep 5; shot 11a-same-folder-to-finder-again
+$w/mouse click $empty; sleep 0.5; $w/mouse drag $download 300 330; sleep 5; shot 11a-same-folder-to-finder-again
 check "a phone folder that is already on the Mac is not copied again" test "$(ls $w/inbox) $before" = "Download $(ops "1009|101b|95c1")"
-$w/mouse click 900 500; sleep 0.5; $w/mouse double $dcim; sleep 1; $w/mouse double $dcim; sleep 2; shot 11b-camera
-osascript -e 'tell application "System Events" to keystroke "a" using command down'; sleep 0.5
+$w/mouse click $empty; sleep 0.5; $w/mouse double $dcim; sleep 1; $w/mouse double $dcim; sleep 2; shot 11b-camera
+key 'keystroke "a" using command down'; sleep 0.5
 $w/mouse drag $dcim 200 560 "screencapture -x -C '$out/11c-four-photos-over-desktop.png'"
 four_photos() { for f in $w/phone/DCIM/Camera/*; do cmp "$f" ~/Desktop/"$(basename "$f")" || return 1; done; }
 check "four photos dragged onto the desktop arrived" wait_for four_photos
 sleep 1; shot 11d-photos-on-desktop
 echo mine > ~/Desktop/green-hills.jpg
-$w/mouse click 900 560; sleep 0.5; $w/mouse drag $dcim 260 600; sleep 4; shot 11e-same-name-again; ls -la ~/Desktop | tee "$out/desktop.txt"
+$w/mouse click $empty; sleep 0.5; $w/mouse drag $dcim 260 600; sleep 4; shot 11e-same-name-again; ls -la ~/Desktop | tee "$out/desktop.txt"
 check "a file with the same name was not overwritten" grep -qx mine ~/Desktop/green-hills.jpg
 before=$(grep -c "op=100c" "$out/phone.log")
-$w/mouse click 900 560; sleep 0.5; $w/mouse drag $dcim $empty; sleep 2; shot 11f-dropped-on-itself
+$w/mouse click $empty; sleep 0.5; $w/mouse drag $dcim $empty; sleep 2; shot 11f-dropped-on-itself
 check "a phone file dropped in its own window changes nothing" test "$before" = "$(grep -c "op=100c" "$out/phone.log")"
+
+# A file is opened straight from the phone: in its app, and in Quick Look.
+$w/mouse click $empty; sleep 0.5; $w/mouse double $dcim
+fetched() { f=$(ls "$opened"/*/*.jpg) && cmp "$f" "$w/phone/DCIM/Camera/$(basename "$f")"; }
+check "a double click fetched the photo from the phone" wait_for fetched
+check "and opened it in Preview" wait_for pgrep -x Preview
+sleep 2; shot 11g-opened-in-preview; pkill -x Preview; sleep 1
+windows() { key 'tell process "droidferry" to count windows'; }
+$w/mouse click $empty; $w/mouse click $dcim; sleep 0.5; before=$(windows); key "key code 49"
+looking() { test "$(windows)" -gt "$before"; }
+check "Space shows it in Quick Look" wait_for looking
+sleep 2; shot 11h-quick-look; key 'tell process "droidferry" to get {name, subrole} of every window' > "$out/windows.txt" 2>&1
+key "key code 53"; sleep 1
+check "Escape closes Quick Look" test "$(windows)" = "$before"
 echo unplugged > $w/state; sleep 5; shot 12-unplugged
 echo files > $w/state
 check "the next time it takes the phone back by itself" wait_for owner droidferry
 sleep 2; shot 13-connected-again
+osascript -e 'tell application "Finder" to close every window'; $w/mouse click $empty; sleep 0.5
+$w/mouse double $dcim; sleep 1; $w/mouse double $dcim; sleep 2; $w/mouse click $dcim; sleep 0.5; shot 14-camera
 touch $w/stop; pkill -x ptpcamerad
 echo "$fails failed"; exit $fails

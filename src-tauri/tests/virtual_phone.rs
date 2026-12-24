@@ -72,6 +72,7 @@ async fn downloads_a_folder_tree_and_reports_progress() {
     .await;
     let seen = Mutex::new(Vec::new());
     let report = |_: &str, done, total| seen.lock().unwrap().push((done, total));
+    let numbers = Mutex::new(Vec::new());
     let cancel = CancelToken::new();
     let trip = find(&b.storage, "Trip").await;
     download(
@@ -80,10 +81,13 @@ async fn downloads_a_folder_tree_and_reports_progress() {
         &Job {
             cancel: &cancel,
             report: &report,
+            file: &|number, count| numbers.lock().unwrap().push((number, count)),
         },
     )
     .await
     .unwrap();
+    // Each file says which one it is, so the window can show "File 2 of 3".
+    assert_eq!(numbers.into_inner().unwrap(), [(1, 3), (2, 3), (3, 3)]);
 
     let trip = b.pc.path().join("Trip");
     assert_eq!(std::fs::read(trip.join("big.bin")).unwrap(), big);
@@ -116,6 +120,7 @@ async fn uploads_a_folder_tree() {
     let job = Job {
         cancel: &cancel,
         report: &quiet,
+        file: &|_, _| {},
     };
     let made = upload(&b.storage, ObjectHandle::ROOT, &[src], &job)
         .await
@@ -135,6 +140,7 @@ async fn nothing_is_ever_overwritten() {
     let job = Job {
         cancel: &cancel,
         report: &quiet,
+        file: &|_, _| {},
     };
 
     let note = find(&b.storage, "note.txt").await;
@@ -177,6 +183,7 @@ async fn a_cancelled_copy_leaves_nothing_behind() {
         &Job {
             cancel: &cancel,
             report: &report,
+            file: &|_, _| {},
         },
     )
     .await;
@@ -198,6 +205,7 @@ async fn a_cancelled_copy_leaves_nothing_behind() {
         &Job {
             cancel: &cancel,
             report: &report,
+            file: &|_, _| {},
         },
     )
     .await;
@@ -230,6 +238,7 @@ async fn downloads_keep_the_modification_date() {
         &Job {
             cancel: &cancel,
             report: &quiet,
+            file: &|_, _| {},
         },
     )
     .await
@@ -272,6 +281,7 @@ async fn copying_again_only_copies_what_is_missing() {
     let job = Job {
         cancel: &cancel,
         report: &quiet,
+        file: &|_, _| {},
     };
     let trip = find(&b.storage, "Trip").await;
     let local = b.pc.path().join("Trip");
@@ -333,6 +343,7 @@ async fn one_bad_file_does_not_stop_the_others() {
     let job = Job {
         cancel: &cancel,
         report: &quiet,
+        file: &|_, _| {},
     };
     let paths = [b.pc.path().join("missing.txt"), good];
     let out = upload(&b.storage, ObjectHandle::ROOT, &paths, &job)
