@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DroidFerry: Android file transfer for Mac</title>
+<meta name="description" content="A free, open source Mac app that shows your Android phone's files. Drag files in, drag files out, open them straight from the phone.">
+<meta property="og:title" content="DroidFerry: Android file transfer for Mac">
+<meta property="og:description" content="Plug in your phone, drag files in, drag files out. Free and open source.">
+<meta property="og:image" content="https://sahinurdev.github.io/droidferry/screenshot.png">
+<meta name="theme-color" content="#071a24">
+<link rel="icon" href="icon.svg">
+<style>
+:root {
+  --ink: #f3f8fb; --soft: #a9bdc9; --glass: rgba(255, 255, 255, .075); --glass-2: rgba(255, 255, 255, .13);
+  --edge: rgba(255, 255, 255, .22); --accent: #4fd8c8; --accent-2: #5aa7ff; --buoy: #ffc531; --night: #06131c;
+  font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; color: var(--ink); background: var(--night); overflow-x: hidden; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+h1, h2, h3, p { margin: 0; }
+
+/* The light behind the glass. */
+.sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #0d3140 0%, #071a24 55%, #050d14 100%); }
+.sky i { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .6; will-change: transform; }
+.sky i:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -12vw; background: #12b5a6; animation: drift 22s ease-in-out infinite alternate; }
+.sky i:nth-child(2) { width: 40vw; height: 40vw; right: -8vw; top: 6vw; background: #2f6bff; animation: drift 27s ease-in-out infinite alternate-reverse; }
+.sky i:nth-child(3) { width: 34vw; height: 34vw; left: 30vw; top: 46vw; background: #7a4dff; opacity: .38; animation: drift 31s ease-in-out infinite alternate; }
+.sky i:nth-child(4) { width: 24vw; height: 24vw; left: 8vw; top: 70vw; background: #ffb21e; opacity: .2; animation: drift 25s ease-in-out infinite alternate-reverse; }
+@keyframes drift { to { transform: translate3d(6vw, 5vw, 0) scale(1.15); } }
+.grain { position: fixed; inset: 0; z-index: -1; opacity: .05; pointer-events: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+.glass {
+  background: linear-gradient(140deg, var(--glass-2), var(--glass) 45%, rgba(255, 255, 255, .04));
+  -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid var(--edge); border-radius: 24px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), inset 0 -1px 0 rgba(255, 255, 255, .05), 0 30px 70px -20px rgba(0, 0, 0, .6);
+}
+.wrap { width: min(1140px, calc(100% - 40px)); margin: 0 auto; }
+
+nav { position: sticky; top: 14px; z-index: 10; margin-top: 14px; }
+nav .glass { display: flex; align-items: center; gap: 26px; padding: 10px 12px 10px 18px; border-radius: 999px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; text-decoration: none; margin-right: auto; }
+.brand img { width: 30px; height: 30px; }
+nav a.link { text-decoration: none; color: var(--soft); font-size: 14.5px; transition: color .2s; }
+nav a.link:hover { color: var(--ink); }
+.button {
+  display: inline-flex; align-items: center; gap: 9px; padding: 12px 22px; border-radius: 999px; text-decoration: none; font-weight: 650;
+  color: #04202a; background: linear-gradient(135deg, #8ff3e4, #4fd8c8 45%, #5aa7ff); border: 1px solid rgba(255, 255, 255, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), 0 12px 34px -8px rgba(79, 216, 200, .65); transition: transform .2s, box-shadow .2s;
+}
+.button:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), 0 18px 44px -8px rgba(79, 216, 200, .8); }
+.button.small { padding: 8px 16px; font-size: 14px; }
+.button.clear { color: var(--ink); background: var(--glass); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3); border-color: var(--edge); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+.button svg { width: 18px; height: 18px; }
+
+header { text-align: center; padding: 84px 0 10px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; font-size: 13.5px; color: var(--soft); }
+.pill b { color: var(--accent); font-weight: 600; }
+h1 { margin: 22px auto 18px; max-width: 880px; font-size: clamp(40px, 7vw, 82px); line-height: 1.02; letter-spacing: -.035em; font-weight: 750; }
+h1 span { background: linear-gradient(100deg, #9ff5e8 10%, #5aa7ff 55%, #b99bff); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap; }
+.lead { max-width: 620px; margin: 0 auto 30px; font-size: clamp(17px, 2vw, 20px); color: var(--soft); }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.fine { margin-top: 16px; font-size: 13.5px; color: var(--soft); }
+
+/* ---- The scene: a phone, a Mac window, and files that cross over ---- */
+.stage { perspective: 1500px; padding: 70px 0 110px; }
+.scene { position: relative; width: min(980px, 100%); height: 520px; margin: 0 auto; transform-style: preserve-3d; transform: rotateX(calc(14deg + var(--rx, 0deg))) rotateY(calc(-13deg + var(--ry, 0deg))); transition: transform .25s ease-out; }
+.scene > * { position: absolute; transform-style: preserve-3d; }
+.floor { inset: 60px -40px -50px; border-radius: 50%; background: radial-gradient(closest-side, rgba(79, 216, 200, .3), transparent); transform: translateZ(-160px); top: 300px; filter: blur(40px); opacity: .7; }
+
+.window { right: 0; top: 20px; width: 640px; height: 420px; border-radius: 16px; overflow: hidden; display: flex; transform: translateZ(40px); font-size: 12.5px; }
+.window aside { width: 158px; padding: 46px 10px 10px; background: rgba(255, 255, 255, .07); border-right: 1px solid rgba(255, 255, 255, .12); position: relative; }
+.lights { position: absolute; left: 14px; top: 14px; display: flex; gap: 7px; }
+.lights i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; }
+.lights i:nth-child(2) { background: #febc2e; }
+.lights i:nth-child(3) { background: #28c840; }
+.window small { display: block; margin: 12px 8px 4px; font-size: 10.5px; font-weight: 600; color: var(--soft); }
+.row { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 7px; white-space: nowrap; }
+.row.on { background: rgba(255, 255, 255, .14); }
+.row svg, .cell svg { width: 16px; height: 16px; flex: none; }
+.meter { height: 4px; margin: 2px 8px 0; border-radius: 2px; background: rgba(255, 255, 255, .16); }
+.meter i { display: block; width: 58%; height: 100%; border-radius: 2px; background: var(--accent-2); }
+.pane { flex: 1; display: flex; flex-direction: column; }
+.bar { height: 46px; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid rgba(255, 255, 255, .12); font-weight: 650; font-size: 14px; }
+.bar em { margin-left: auto; width: 120px; height: 24px; border-radius: 7px; background: rgba(255, 255, 255, .1); }
+.cells { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); align-content: start; gap: 6px; padding: 16px; }
+.cell { text-align: center; padding: 6px 2px; }
+.cell svg, .cell .shot { width: 58px; height: 50px; margin: 0 auto 5px; display: block; }
+.shot { border-radius: 6px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .3), 0 6px 14px rgba(0, 0, 0, .35); width: 62px !important; height: 44px !important; margin-top: 4px !important; }
+.s1 { background: linear-gradient(#7fc0ee 45%, #6fae7a 45% 70%, #2f6b47 70%); }
+.s2 { background: linear-gradient(#1b2447 55%, #2a3f6e 55% 72%, #101a35 72%); }
+.s3 { background: linear-gradient(#f4a65a, #c9567a 58%, #3d2a5e 58%); }
+.cell.on span { background: var(--accent-2); border-radius: 5px; padding: 1px 6px; }
+.copies { margin: 0 14px 14px; padding: 10px 14px; border-radius: 12px; background: rgba(255, 255, 255, .09); border: 1px solid rgba(255, 255, 255, .14); }
+.copies b { display: flex; justify-content: space-between; font-size: 12.5px; }
+.copies b span { color: var(--accent); }
+.track { position: relative; height: 6px; margin: 16px 0 6px; border-radius: 3px; background: rgba(255, 255, 255, .15); }
+.track i { position: absolute; left: 0; top: 0; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--accent-2), var(--accent)); animation: fill 6s linear infinite; }
+.track svg { position: absolute; bottom: 3px; width: 30px; margin-left: -6px; animation: sail 6s linear infinite, bob 1.5s ease-in-out infinite; }
+@keyframes fill { from { width: 2%; } to { width: 100%; } }
+@keyframes sail { from { left: 2%; } to { left: 100%; } }
+@keyframes bob { 50% { transform: translateY(-2px) rotate(4deg); } }
+.copies p { font-size: 11.5px; color: var(--soft); }
+
+.handset { left: 10px; top: 70px; width: 190px; height: 380px; padding: 10px; border-radius: 32px; background: linear-gradient(160deg, #3a4048, #15181d); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .28), 0 40px 60px -20px rgba(0, 0, 0, .7); transform: translateZ(150px) rotateY(16deg); }
+.handset .face { height: 100%; border-radius: 23px; padding: 34px 12px 12px; background: linear-gradient(165deg, #1d3550, #0c1622); position: relative; overflow: hidden; font-size: 11px; }
+.handset .face::before { content: ""; position: absolute; left: 50%; top: 10px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #05080c; }
+.handset .face::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255, 255, 255, .22), transparent 32%); }
+.usb { padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, .1); }
+.usb b { display: block; margin-bottom: 8px; }
+.usb span { display: flex; align-items: center; gap: 8px; padding: 7px 6px; border-radius: 8px; color: var(--soft); }
+.usb span::before { content: ""; width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #8b95a3; }
+.usb span.on { color: var(--ink); background: rgba(79, 216, 200, .2); }
+.usb span.on::before { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 2px #14283a; }
+
+.cable { left: 150px; top: 400px; width: 250px; height: 90px; transform: translateZ(160px); overflow: visible; }
+.cable path { fill: none; stroke: url(#wire); stroke-width: 5; stroke-linecap: round; }
+.cable .pulse { stroke: #fff; stroke-width: 3; stroke-dasharray: 14 240; animation: pulse 2.4s linear infinite; opacity: .85; }
+@keyframes pulse { from { stroke-dashoffset: 254; } to { stroke-dashoffset: 0; } }
+
+.chip { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 16px; font-size: 13px; font-weight: 600; white-space: nowrap; animation: float 7s ease-in-out infinite; }
+.chip svg { width: 26px; height: 26px; }
+.chip small { display: block; font-weight: 400; color: var(--soft); font-size: 11.5px; }
+.c1 { left: 180px; top: 0; transform: translateZ(210px); }
+.c2 { right: -30px; top: 300px; transform: translateZ(190px); animation-delay: -2.5s; }
+.c3 { left: 250px; top: 440px; transform: translateZ(240px); animation-delay: -4.5s; }
+@keyframes float { 50% { margin-top: -16px; } }
+
+section { padding: 60px 0; }
+.title { text-align: center; margin-bottom: 44px; }
+.title h2 { font-size: clamp(30px, 4.4vw, 48px); letter-spacing: -.03em; line-height: 1.1; }
+.title p { max-width: 560px; margin: 14px auto 0; color: var(--soft); }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; perspective: 1200px; }
+.card { position: relative; padding: 26px; overflow: hidden; transform-style: preserve-3d; transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)); transition: transform .18s ease-out; }
+.card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .25s; background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), rgba(255, 255, 255, .2), transparent 45%); }
+.card:hover::after { opacity: 1; }
+.card .sign { width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center; margin-bottom: 18px; background: linear-gradient(140deg, rgba(79, 216, 200, .4), rgba(90, 167, 255, .25)); border: 1px solid rgba(255, 255, 255, .3); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 10px 24px -8px rgba(79, 216, 200, .6); transform: translateZ(36px); }
+.card .sign svg { width: 26px; height: 26px; fill: none; stroke: #eafffb; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.card h3 { font-size: 19px; margin-bottom: 8px; letter-spacing: -.01em; transform: translateZ(24px); }
+.card p { color: var(--soft); font-size: 15px; transform: translateZ(14px); }
+.wide { grid-column: span 2; }
+
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; counter-reset: step; }
+.step { padding: 26px; counter-increment: step; }
+.step::before { content: counter(step); display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 16px; border-radius: 50%; font-weight: 700; color: #04202a; background: linear-gradient(135deg, #8ff3e4, #5aa7ff); box-shadow: 0 8px 22px -6px rgba(79, 216, 200, .7); }
+.step h3 { font-size: 18px; margin-bottom: 6px; }
+.step p { color: var(--soft); font-size: 15px; }
+.note { margin-top: 18px; padding: 18px 24px; font-size: 15px; color: var(--soft); }
+.note b { color: var(--ink); }
+
+.frame { perspective: 1600px; }
+.frame .glass { padding: 14px; transform: rotateX(8deg); transform-origin: 50% 100%; transition: transform .6s cubic-bezier(.2, .7, .2, 1); }
+.frame:hover .glass { transform: none; }
+.frame img { display: block; width: 100%; border-radius: 14px; }
+
+details { padding: 4px 24px; margin-bottom: 12px; border-radius: 18px; }
+summary { cursor: pointer; padding: 16px 0; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; color: var(--accent); font-size: 22px; line-height: 1; transition: transform .2s; }
+details[open] summary::after { transform: rotate(45deg); }
+details p { padding: 0 0 18px; color: var(--soft); font-size: 15px; }
+.faq { max-width: 780px; margin: 0 auto; }
+
+.last { text-align: center; padding: 56px 24px; }
+.last h2 { font-size: clamp(28px, 4vw, 44px); letter-spacing: -.03em; margin-bottom: 12px; }
+.last p { color: var(--soft); margin-bottom: 26px; }
+footer { padding: 34px 0 48px; text-align: center; font-size: 13.5px; color: var(--soft); }
+footer a { color: var(--ink); }
+
+.rise { opacity: 0; transform: translateY(26px); transition: opacity .7s, transform .7s cubic-bezier(.2, .7, .2, 1); }
+.rise.seen { opacity: 1; transform: none; }
+.card.rise.seen { transform: rotateX(var(--tx, 0deg)) rotateY(var(--ty, 0deg)); transition: transform .18s ease-out, opacity .7s; }
+
+@media (max-width: 980px) {
+  .stage { padding: 30px 0 40px; }
+  .scene { transform: scale(.62) rotateX(12deg) rotateY(-10deg); height: 330px; margin-top: -60px; left: 50%; width: 980px; margin-left: -490px; }
+  .cards, .steps { grid-template-columns: 1fr 1fr; }
+  nav a.link { display: none; }
+}
+@media (max-width: 620px) {
+  .scene { transform: scale(.4) rotateX(12deg) rotateY(-10deg); height: 210px; margin-top: -110px; }
+  .cards, .steps { grid-template-columns: 1fr; }
+  .wide { grid-column: auto; }
+  header { padding-top: 54px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .rise { opacity: 1; transform: none; }
+  html { scroll-behavior: auto; }
+}
+</style>
+</head>
+<body>
+<div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="grain" aria-hidden="true"></div>
+
+<nav class="wrap">
+  <div class="glass">
+    <a class="brand" href="#top"><img src="icon.svg" alt="">DroidFerry</a>
+    <a class="link" href="#features">Features</a>
+    <a class="link" href="#start">How to start</a>
+    <a class="link" href="#questions">Questions</a>
+    <a class="link" href="https://github.com/SahinurDEV/droidferry">GitHub</a>
+    <a class="button small" href="https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg">Download</a>
+  </div>
+</nav>
+
+<header class="wrap" id="top">
+  <span class="pill glass"><b id="version">Free</b> · open source · for every Mac</span>
+  <h1>Android file transfer <span>for Mac.</span></h1>
+  <p class="lead">Plug in your phone. Drag files in, drag files out, and open them straight from the phone. No account, no ads, nothing to install on the phone.</p>
+  <div class="actions">
+    <a class="button" href="https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+      Download for Mac
+    </a>
+    <a class="button clear" href="https://github.com/SahinurDEV/droidferry">See the code on GitHub</a>
+  </div>
+  <p class="fine">Apple Silicon and Intel · macOS 10.15 Catalina or newer · MIT licence</p>
+</header>
+
+<div class="stage" aria-hidden="true">
+  <div class="scene" id="scene">
+    <div class="floor"></div>
+    <div class="window glass">
+      <aside>
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="row"><b>Pixel 8</b></div>
+        <small>Storage</small>
+        <div class="row on">Internal storage</div>
+        <div class="meter"><i></i></div>
+        <small>Folders</small>
+        <div class="row"><svg viewBox="0 0 64 64"><use href="#folder"/></svg>DCIM</div>
+        <div class="row"><svg viewBox="0 0 64 64"><use href="#folder"/></svg>Download</div>
+        <div class="row"><svg viewBox="0 0 64 64"><use href="#folder"/></svg>Movies</div>
+        <div class="row"><svg viewBox="0 0 64 64"><use href="#folder"/></svg>Music</div>
+      </aside>
+      <div class="pane">
+        <div class="bar">‹ &nbsp;› &nbsp; Camera <em></em></div>
+        <div class="cells">
+          <div class="cell"><svg viewBox="0 0 64 64"><use href="#folder"/></svg><span>Trip</span></div>
+          <div class="cell on"><i class="shot s1"></i><span>hills.jpg</span></div>
+          <div class="cell"><i class="shot s2"></i><span>night.jpg</span></div>
+          <div class="cell"><i class="shot s3"></i><span>pier.mp4</span></div>
+        </div>
+        <div class="copies">
+          <b>Copying 2 of 5 <span>3 waiting</span></b>
+          <div class="track"><i></i><svg viewBox="0 0 44 26"><rect x="16" y="2" width="12" height="14" rx="2" fill="#cfe3ea"/><path d="M2 14h40l-6 10H8z" fill="#ffc531"/></svg></div>
+          <p>File 3 of 12 · holiday.mp4 · 24 MB/s · about 20 seconds left</p>
+        </div>
+      </div>
+    </div>
+    <svg class="cable" viewBox="0 0 250 90"><defs><linearGradient id="wire"><stop stop-color="#4fd8c8"/><stop offset="1" stop-color="#5aa7ff"/></linearGradient></defs><path d="M4 44C40 110 170 100 246 20"/><path class="pulse" d="M4 44C40 110 170 100 246 20"/></svg>
+    <div class="handset"><div class="face"><div class="usb"><b>Use USB for</b><span class="on">File transfer</span><span>USB tethering</span><span>MIDI</span><span>PTP</span><span>No data transfer</span></div></div></div>
+    <div class="chip glass c1"><svg viewBox="0 0 64 64"><use href="#photo"/></svg><div>hills.jpg<small>opened in Preview</small></div></div>
+    <div class="chip glass c2"><svg viewBox="0 0 64 64"><use href="#movie"/></svg><div>holiday.mp4<small>to Desktop · 62%</small></div></div>
+    <div class="chip glass c3"><svg viewBox="0 0 64 64"><use href="#folder"/></svg><div>Trip<small>214 of 500 already there</small></div></div>
+  </div>
+</div>
+
+<main>
+  <section class="wrap" id="features">
+    <div class="title rise"><h2>Everything a phone's files need</h2><p>A Mac cannot open an Android phone by itself, and Google's own app is gone. DroidFerry fills that gap.</p></div>
+    <div class="cards">
+      <article class="card glass wide rise"><div class="sign"><svg viewBox="0 0 24 24"><path d="M7 7h10v10M7 17L17 7"/></svg></div><h3>Drag both ways</h3><p>Drop files or whole folders from Finder onto a phone folder. Drag files out of the phone to the desktop, a Finder window, or any app that takes files.</p></article>
+      <article class="card glass rise"><div class="sign"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div><h3>Open from the phone</h3><p>Double-click a video, a song or a document and it opens in its Mac app. Press Space for Quick Look.</p></article>
+      <article class="card glass rise"><div class="sign"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></div><h3>A clear list of copies</h3><p>Which copy runs, which one is next, speed and time left. Cancel one and the others go on.</p></article>
+      <article class="card glass rise"><div class="sign"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5l2-2v6h-6l2-2a5 5 0 1 0 1 6"/></svg></div><h3>Carries on where it stopped</h3><p>Copy a folder again and only what is missing goes. If the cable comes out, plug it in again and the copies continue.</p></article>
+      <article class="card glass rise"><div class="sign"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div><h3>Nothing is overwritten</h3><p>The same file is skipped, a different file with the same name gets a new name, and a copy that stops never leaves half a file behind.</p></article>
+      <article class="card glass rise"><div class="sign"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg></div><h3>Feels like Finder</h3><p>A sidebar, back and forward, a path bar, a right-click menu, names typed in place, and the keys you know.</p></article>
+      <article class="card glass wide rise"><div class="sign"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div><h3>Private by design</h3><p>No account, no ads and no tracking. The app does not use the internet, and all of its code is open for anyone to read.</p></article>
+    </div>
+  </section>
+
+  <section class="wrap" id="start">
+    <div class="title rise"><h2>Ready in a minute</h2><p>One download for every Mac.</p></div>
+    <div class="steps">
+      <div class="step glass rise"><h3>Install</h3><p>Open the download and drag DroidFerry onto the Applications folder.</p></div>
+      <div class="step glass rise"><h3>Plug in and unlock</h3><p>Use a USB cable that carries data. Some charging cables do not.</p></div>
+      <div class="step glass rise"><h3>Choose File transfer</h3><p>On the phone, swipe down, tap the USB notification and choose File transfer. DroidFerry opens the phone by itself.</p></div>
+    </div>
+    <p class="note glass rise"><b>The first time,</b> macOS blocks the app, because it is not signed with a paid Apple certificate. Open it once, then go to System Settings → Privacy &amp; Security and choose <b>Open Anyway</b>. You only do this once.</p>
+  </section>
+
+  <section class="wrap">
+    <div class="title rise"><h2>The real thing</h2><p>A phone's camera folder, as DroidFerry shows it.</p></div>
+    <div class="frame rise"><div class="glass"><img src="screenshot.png" width="1024" height="700" loading="lazy" alt="The DroidFerry window: a sidebar with the phone's folders, and four photos in the Camera folder"></div></div>
+  </section>
+
+  <section class="wrap" id="questions">
+    <div class="title rise"><h2>Questions</h2></div>
+    <div class="faq">
+      <details class="glass rise"><summary>Is it really free?</summary><p>Yes. DroidFerry is open source under the MIT licence. There is nothing to buy and nothing to sign up for.</p></details>
+      <details class="glass rise"><summary>Do I need an app on the phone?</summary><p>No. DroidFerry talks to the phone over USB with MTP, which Android has built in.</p></details>
+      <details class="glass rise"><summary>My phone does not show up.</summary><p>Most phones start in charging mode every time you plug them in. Unlock the phone, swipe down, tap the USB notification and choose File transfer (some phones say Transfer files or MTP). If there is no such notification, try another cable.</p></details>
+      <details class="glass rise"><summary>It says another program is using the phone.</summary><p>macOS has a camera service that takes phones for itself. Quit Photos, Image Capture and Android File Transfer. If that is not enough, DroidFerry offers a button that stops the service and connects.</p></details>
+      <details class="glass rise"><summary>Does it work with an iPhone?</summary><p>No. DroidFerry is for Android phones. For an iPhone, use Finder.</p></details>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <div class="last glass rise">
+      <h2>Move your files today</h2>
+      <p>Free, open source, and made for the Mac.</p>
+      <a class="button" href="https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg">Download for Mac</a>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>DroidFerry is open source under the MIT licence. <a href="https://github.com/SahinurDEV/droidferry">Code</a> · <a href="https://github.com/SahinurDEV/droidferry/releases">All versions</a> · <a href="https://github.com/SahinurDEV/droidferry/issues/new/choose">Report a problem</a></p>
+  <p>Not affiliated with Google or Apple. Android is a trademark of Google LLC; Mac and Finder are trademarks of Apple Inc.</p>
+</footer>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="folder" viewBox="0 0 64 64"><path fill="#3690e3" d="M6 15a4 4 0 0 1 4-4h13l6 6h25a4 4 0 0 1 4 4v6H6z"/><path fill="#54aef5" d="M6 25a4 4 0 0 1 4-4h44a4 4 0 0 1 4 4v24a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4z"/></symbol>
+  <symbol id="photo" viewBox="0 0 64 64"><rect x="8" y="12" width="48" height="40" rx="7" fill="#eaf6f3"/><path fill="#34a853" d="M14 46l12-15 9 10 6-6 10 11z"/><circle cx="24" cy="25" r="4.5" fill="#ffc531"/></symbol>
+  <symbol id="movie" viewBox="0 0 64 64"><rect x="8" y="12" width="48" height="40" rx="7" fill="#eaf6f3"/><path fill="#ea4b8b" d="M26 22v20l18-10z"/></symbol>
+</svg>
+
+<script>
+"use strict";
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// The scene turns a little toward the pointer.
+const scene = document.getElementById("scene");
+if (!calm) addEventListener("pointermove", (e) => {
+  scene.style.setProperty("--ry", `${((e.clientX / innerWidth) - .5) * 14}deg`);
+  scene.style.setProperty("--rx", `${(.5 - (e.clientY / innerHeight)) * 9}deg`);
+});
+
+// Cards lean toward the pointer, with a light under it.
+for (const card of document.querySelectorAll(".card")) {
+  card.addEventListener("pointermove", (e) => {
+    const box = card.getBoundingClientRect();
+    const [x, y] = [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height];
+    card.style.setProperty("--mx", `${x * 100}%`);
+    card.style.setProperty("--my", `${y * 100}%`);
+    if (calm) return;
+    card.style.setProperty("--ty", `${(x - .5) * 9}deg`);
+    card.style.setProperty("--tx", `${(.5 - y) * 9}deg`);
+  });
+  card.addEventListener("pointerleave", () => { card.style.setProperty("--tx", "0deg"); card.style.setProperty("--ty", "0deg"); });
+}
+
+const watch = new IntersectionObserver((seen) => {
+  for (const s of seen) if (s.isIntersecting) { s.target.classList.add("seen"); watch.unobserve(s.target); }
+}, { threshold: .12 });
+for (const node of document.querySelectorAll(".rise")) watch.observe(node);
+
+// The newest version's number, when GitHub answers.
+fetch("https://api.github.com/repos/SahinurDEV/droidferry/releases/latest")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((release) => { if (release?.tag_name) document.getElementById("version").textContent = `Version ${release.tag_name.replace(/^v/, "")}`; })
+  .catch(() => {});
+</script>
+</body>
+</html>
