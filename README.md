@@ -1,88 +1,85 @@
-<img src="assets/icon.svg" width="96" alt="">
+<div align="center">
+
+<img src="assets/icon.svg" width="112" alt="">
 
 # DroidFerry
 
-Move files between an Android phone and your computer over a USB cable. Free and open source, for macOS and Windows.
+**Android file transfer for Mac.** Plug in your phone, drop your files, done.
 
-Drag files from anywhere on your computer and drop them on a phone folder. That's it.
+[![Build](https://github.com/SahinurDEV/droidferry/actions/workflows/build.yml/badge.svg)](https://github.com/SahinurDEV/droidferry/actions/workflows/build.yml)
+[![Release](https://img.shields.io/github/v/release/SahinurDEV/droidferry)](https://github.com/SahinurDEV/droidferry/releases/latest)
+[![MIT licence](https://img.shields.io/github/license/SahinurDEV/droidferry)](LICENSE)
 
-![Files from the computer held over the phone's Download folder, ready to drop](assets/screenshot-light.png)
+### [Download for Mac](https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg)
 
-Nothing needs to be installed on the phone. DroidFerry has no account, no ads and no tracking, and it does not use the internet.
+macOS 12 or newer, Apple Silicon and Intel
 
-## What it does
+</div>
 
-- Connects by itself when you plug in the phone.
-- Copies files and whole folders to the phone. Drop them on a folder to put them there, or on empty space to use the open folder. Hold them over a folder for a moment to open it.
-- Copies files from the phone to Downloads, or any folder you choose, with one button.
-- Shows progress and speed, lets you cancel, and queues further copies.
-- Never overwrites: if a name is taken, the copy becomes `photo (1).jpg`.
-- Never leaves half a file under its real name when a download stops.
-- Shows photo thumbnails and previews, filters and sorts, shows icons or a list, and creates, renames and deletes on the phone.
-- Follows your system's light or dark mode.
+![Files held over the phone's Download folder, ready to drop](assets/screenshot-light.png)
 
-![Phone photos as a list, in dark mode](assets/screenshot-dark.png)
+Windows can open an Android phone in its file manager. A Mac cannot, and Google's Android File Transfer has been discontinued. DroidFerry fills that gap: a small, free, open source app that shows your phone's files and takes whatever you drop on it.
 
-## Status
+Nothing needs to be installed on the phone. There is no account, no ads and no tracking, and the app does not use the internet.
 
-This is version 0.2, an early release. Please read this before trusting it with your only copy of something.
+## Install
 
-| Tested | Not tested yet |
-| --- | --- |
-| The Windows app, against the built-in demo phone, which speaks the real MTP protocol | Real phones |
-| Copying, cancelling, renaming and deleting, by automated tests | Running the app on a real Mac |
-| | Dragging files out of the window: not supported yet, use the copy button |
+1. [Download DroidFerry](https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg) and open the file.
+2. Drag DroidFerry onto the Applications folder.
+3. Open it from Applications. DroidFerry is not signed with a paid Apple certificate, so macOS blocks it the first time. Go to **System Settings → Privacy & Security** and choose **Open Anyway**. You only do this once.
 
-Tried it with your phone? [Open an issue](https://github.com/SahinurDEV/droidferry/issues) with the phone model and what happened, good or bad.
-
-## Get it
-
-Every push is built by GitHub Actions. Open the latest successful run on the [Actions page](https://github.com/SahinurDEV/droidferry/actions), sign in to GitHub, and download `DroidFerry-macOS` (Apple Silicon and Intel) or `DroidFerry-Windows`. You can also build it yourself, as described below.
-
-The builds are not signed with a paid certificate, so the system warns you the first time:
-
-- **macOS:** open the app once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
-- **Windows:** in the SmartScreen window, choose **More info**, then **Run anyway**.
-
-## Connect a phone
+## Connect your phone
 
 1. Use a USB cable that carries data. Some charging cables do not.
 2. Unlock the phone.
 3. Open its USB notification and choose **File transfer**.
 
-No phone nearby? Choose **Open the demo phone** in the app.
+DroidFerry connects by itself. No phone nearby? Choose **Open the demo phone** in the app.
 
-### "Another program is using the phone" on macOS
+## What it does
 
-macOS runs a camera service, `ptpcamerad`, that takes phones for itself. The old Android File Transfer app does the same. Quit Photos, Image Capture and Android File Transfer, then try again. If that is not enough, DroidFerry offers a button that stops the camera service. macOS starts it again by itself.
+- **Drop from anywhere.** Drag files or whole folders from Finder or the desktop onto a phone folder. Drop on empty space to use the open folder, or hold over a folder for a moment to open it.
+- **Copy back with one button**, to Downloads or any folder you choose.
+- **Big copies stay under control,** with progress, speed, cancel and a queue.
+- **Your files are safe.** Nothing is overwritten: if a name is taken, the copy becomes `photo (1).jpg`. A download that stops never leaves half a file under its real name.
+- **See what you have,** with photo thumbnails and previews, icons or a list, filter and sort.
+- **Tidy up the phone:** create, rename and delete.
+- **Feels at home,** with light and dark mode and Finder's shortcuts (⌘↑, ⌘↓, ⌘⌫).
 
-## Build it
+![Phone photos as a list, in dark mode](assets/screenshot-dark.png)
 
-You need [Rust](https://rustup.rs) 1.92 or newer, [Node.js](https://nodejs.org), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+## Help
+
+### "Another program is using the phone"
+
+macOS runs a camera service, `ptpcamerad`, that takes phones for itself. The old Android File Transfer app does the same. Quit Photos, Image Capture and Android File Transfer, then try again. If that is not enough, DroidFerry offers a button that stops the camera service and connects. macOS starts the service again by itself.
+
+### The phone does not show up
+
+Try another cable or USB port, unlock the phone, and check that **File transfer** is chosen, not charging only.
+
+### Known limits
+
+- DroidFerry is new. Automated tests run on macOS against a virtual phone that speaks the real protocol (MTP), but few real phones have been tried yet. Keep a second copy of anything you cannot lose, and please [report how your phone works](https://github.com/SahinurDEV/droidferry/issues/new/choose).
+- You cannot drag files out of the window yet. Use the copy button.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) 1.92 or newer, [Node.js](https://nodejs.org), and Xcode's command line tools (`xcode-select --install`).
 
 ```sh
+git clone https://github.com/SahinurDEV/droidferry.git
+cd droidferry
 npm install
 npm run dev      # run the app
 npm test         # run the tests, no phone needed
-npm run build    # make an installer
+npm run build    # make the app and the DMG
 ```
 
-Linux is not built or tested here. It may work from source; you would need a udev rule that lets your user access the phone.
+The code also builds on Windows, which is handy for development, but releases are for macOS only.
 
-## How it is put together
-
-- `ui/`: the window, in plain HTML, CSS and JavaScript with no build step.
-- `src-tauri/src/lib.rs`: the commands the window can call.
-- `src-tauri/src/transfer.rs`: copying in both directions.
-- `src-tauri/src/names.rs`: makes file names from the phone safe.
-- `src-tauri/src/demo.rs`: the demo phone.
-
-It is built on [Tauri](https://tauri.app) and [mtp-rs](https://github.com/vdavid/mtp-rs).
-
-## Contributing
-
-Bug reports and pull requests are welcome. Please run `npm test` and `cargo fmt` and `cargo clippy --all-targets` in `src-tauri` first.
+DroidFerry is built on [Tauri](https://tauri.app) and [mtp-rs](https://github.com/vdavid/mtp-rs). See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is laid out.
 
 ## Licence
 
-[MIT](LICENSE). DroidFerry is an independent project with its own code. It is not made or endorsed by Google. Android is a trademark of Google LLC.
+[MIT](LICENSE). DroidFerry is an independent project with its own code. It is not made or endorsed by Google or Apple. Android is a trademark of Google LLC. Mac and macOS are trademarks of Apple Inc.

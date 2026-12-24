@@ -3,11 +3,19 @@
   "productName": "DroidFerry",
   "version": "0.2.0",
   "identifier": "io.github.sahinurdev.droidferry",
-  "build": { "frontendDist": "../ui" },
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "DroidFerry", "width": 960, "height": 680, "minWidth": 620, "minHeight": 440 }
+      {
+        "title": "DroidFerry",
+        "width": 960,
+        "height": 680,
+        "minWidth": 620,
+        "minHeight": 440
+      }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
@@ -15,12 +23,40 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg", "nsis"],
+    "targets": [
+      "app",
+      "dmg",
+      "nsis"
+    ],
     "category": "Utility",
-    "shortDescription": "Move files between an Android phone and your computer",
+    "shortDescription": "Move files between an Android phone and your Mac",
     "copyright": "MIT licence",
     "licenseFile": "../LICENSE",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "macOS": { "minimumSystemVersion": "11.0", "signingIdentity": "-" }
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-",
+      "dmg": {
+        "background": "dmg-background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 200
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 200
+        }
+      }
+    }
   }
 }

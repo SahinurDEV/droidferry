@@ -152,11 +152,11 @@ struct PhoneView {
 
 /// `id` comes from `find_phones`; without one, the demo phone is opened.
 #[tauri::command]
-async fn connect(app: State<'_, App>, id: Option<String>) -> Answer<PhoneView> {
+async fn connect(app: State<'_, App>, id: Option<String>, take_over: bool) -> Answer<PhoneView> {
     // Let go of the old session first: a phone accepts only one.
     app.phone.lock().unwrap().take();
     let device = match id {
-        Some(id) => MtpDevice::open_by_location(parse(&id)?).await?,
+        Some(id) => open_phone(parse(&id)?, take_over).await?,
         None => {
             let dir = demo::default_dir();
             demo::prepare(&dir).map_err(|e| Problem::new("local", e.to_string()))?;
@@ -210,17 +210,31 @@ fn disconnect(app: State<'_, App>) {
     app.phone.lock().unwrap().take();
 }
 
-/// macOS starts `ptpcamerad`, which takes every phone for itself. Stop it and
-/// connect before it comes back. Only runs when the user asks for it.
-#[tauri::command]
-async fn take_over_phone() -> Answer<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("/usr/bin/pkill")
-            .args(["-9", "ptpcamerad"])
-            .status();
+/// Open a phone. With `take_over`, first stop `ptpcamerad`, the macOS camera
+/// service that takes every phone for itself. macOS restarts it at once, so
+/// this is a race that can need a few rounds. The window only sets `take_over`
+/// after the user asked for it.
+async fn open_phone(location: u64, take_over: bool) -> Result<MtpDevice, MtpError> {
+    let rounds = if take_over && cfg!(target_os = "macos") {
+        10
+    } else {
+        1
+    };
+    let mut result = Err(MtpError::NoDevice);
+    for _ in 0..rounds {
+        if rounds > 1 {
+            let _ = tokio::process::Command::new("/usr/bin/pkill")
+                .args(["-9", "-x", "ptpcamerad"])
+                .status()
+                .await;
+        }
+        result = MtpDevice::open_by_location(location).await;
+        if !matches!(&result, Err(e) if e.is_exclusive_access()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    Ok(())
+    result
 }
 
 #[derive(Serialize)]
@@ -552,7 +566,6 @@ pub fn run() {
             connect,
             phone_info,
             disconnect,
-            take_over_phone,
             list_phone,
             new_phone_folder,
             rename_on_phone,

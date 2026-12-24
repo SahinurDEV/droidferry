@@ -1,0 +1,26 @@
+name: Phone report
+description: Tell us how DroidFerry works with your phone, good or bad
+title: "Phone: "
+labels: [phone]
+body:
+  - type: input
+    id: phone
+    attributes: { label: Phone model and Android version, placeholder: "Pixel 8, Android 16" }
+    validations: { required: true }
+  - type: input
+    id: mac
+    attributes: { label: Mac and macOS version, placeholder: "MacBook Air M2, macOS 15" }
+    validations: { required: true }
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works?
+      options:
+        - label: Connecting
+        - label: Copying to the phone
+        - label: Copying to the Mac
+        - label: Files over 4 GB
+        - label: Thumbnails
+  - type: textarea
+    id: notes
+    attributes: { label: "Anything else?" }

@@ -3,6 +3,7 @@
 // names from the phone are untrusted and only ever shown through textContent.
 
 const { invoke, Channel } = window.__TAURI__.core;
+const MAC = /Mac/.test(navigator.userAgent);
 const $ = (q, root = document) => root.querySelector(q);
 
 function el(tag, props = {}, ...children) {
@@ -268,7 +269,10 @@ list.onkeydown = (e) => {
     return second < 0 ? nodes.length : second;
   };
   const grid = view === "grid";
-  const act = {
+  const ctrl = e.ctrlKey || e.metaKey;
+  // Finder's shortcuts: a Mac keyboard has no forward Delete key.
+  const finder = MAC && e.metaKey && { Backspace: remove, ArrowUp: up, ArrowDown: () => shown[cursor] && open(shown[cursor]) }[e.key];
+  const act = finder || {
     ArrowDown: () => go(cursor < 0 ? 0 : cursor + (grid ? wide() : 1)),
     ArrowUp: () => go(cursor - (grid ? wide() : 1)),
     ArrowRight: grid && (() => go(cursor + 1)),
@@ -282,7 +286,7 @@ list.onkeydown = (e) => {
     F2: rename,
     Delete: remove,
     " ": () => cursor >= 0 && pick(cursor, { add: true }),
-    a: (e.ctrlKey || e.metaKey) && (() => { selected = new Set(shown.map((i) => i.id)); mark(); }),
+    a: ctrl && (() => { selected = new Set(shown.map((i) => i.id)); mark(); }),
   }[e.key];
   if (!act) return;
   e.preventDefault();
@@ -369,6 +373,7 @@ async function drawPictures() {
 // ---- Copying ----
 
 let copying = null;
+let copies = 0;
 const waiting = [];
 let saveTo = "";
 
@@ -391,7 +396,7 @@ function copyToPhone(paths, folder = { id: here(), name: hereName() }) {
 }
 
 function copy(title, command, args, folder) {
-  waiting.push({ id: crypto.randomUUID(), title, command, args, folder });
+  waiting.push({ id: String(++copies), title, command, args, folder });
   if (copying) dockTitle();
   else runCopies();
 }
@@ -450,7 +455,7 @@ async function runCopies() {
 
 // Tauri reports physical pixels on Windows, but on macOS the position is
 // already in the units that the page uses.
-const scaleOf = () => (/Mac/.test(navigator.userAgent) ? 1 : window.devicePixelRatio);
+const scaleOf = () => (MAC ? 1 : window.devicePixelRatio);
 const SPRING = 900; // hold files over a folder this long to open it
 
 let held = null; // the folder under the held files: { id, name, node, opens }
@@ -557,24 +562,24 @@ function problem(e, id) {
   if (!e) return;
   box.replaceChildren(messageOf(e));
   if (e.code !== "busy") return;
-  if (/Mac/.test(navigator.userAgent)) {
+  if (MAC) {
     box.append(
       " macOS often takes phones for Photos. Quit Photos, Image Capture and Android File Transfer, or let DroidFerry stop the macOS camera service (ptpcamerad). macOS starts it again by itself.",
       el("br"),
       el("button", {
         textContent: "Stop it and connect",
-        onclick: async () => { await invoke("take_over_phone"); connect(id); },
+        onclick: () => connect(id, true),
       }));
   } else box.append(" Close other programs that show the phone's files, then try again.");
 }
 
 let connecting = false;
-async function connect(id) {
+async function connect(id, takeOver = false) {
   if (connecting) return;
   connecting = true;
   for (const b of $("#welcome").querySelectorAll("button")) b.disabled = true;
   try {
-    const info = await invoke("connect", { id });
+    const info = await invoke("connect", { id, takeOver });
     problem(null);
     show(info, id);
   } catch (e) {
