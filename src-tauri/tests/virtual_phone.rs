@@ -1,0 +1,253 @@
+//! Runs the real transfer code over the real MTP protocol, against a virtual
+//! phone that is backed by a temporary folder.
+
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use droidferry_lib::demo;
+use droidferry_lib::transfer::{download, upload, Failure, Job};
+use mtp_rs::{CancelToken, MtpDevice, ObjectHandle, Storage};
+
+struct Bench {
+    phone: tempfile::TempDir,
+    pc: tempfile::TempDir,
+    storage: Storage,
+    _device: MtpDevice,
+}
+
+async fn bench(fill: impl FnOnce(&Path)) -> Bench {
+    let (phone, pc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fill(phone.path());
+    let device = demo::open(phone.path()).await.unwrap();
+    let storage = device.storages().await.unwrap().remove(0);
+    Bench {
+        phone,
+        pc,
+        storage,
+        _device: device,
+    }
+}
+
+async fn find(storage: &Storage, name: &str) -> ObjectHandle {
+    let all = storage.list_objects(None).await.unwrap();
+    all.iter()
+        .find(|o| o.filename == name)
+        .unwrap_or_else(|| panic!("{name} not on phone"))
+        .handle
+}
+
+fn quiet(_: &str, _: u64, _: u64) {}
+
+fn bytes(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i * 31 % 251) as u8).collect()
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn downloads_a_folder_tree_and_reports_progress() {
+    let big = bytes(3 << 20);
+    let b = bench(|p| {
+        std::fs::create_dir_all(p.join("Trip/Day 1/empty")).unwrap();
+        std::fs::write(p.join("Trip/big.bin"), &big).unwrap();
+        std::fs::write(p.join("Trip/Day 1/ছবি.txt"), "hello").unwrap();
+        std::fs::write(p.join("Trip/zero"), "").unwrap();
+    })
+    .await;
+    let seen = Mutex::new(Vec::new());
+    let report = |_: &str, done, total| seen.lock().unwrap().push((done, total));
+    let cancel = CancelToken::new();
+    let trip = find(&b.storage, "Trip").await;
+    download(
+        &b.storage,
+        &[trip],
+        b.pc.path(),
+        &Job {
+            cancel: &cancel,
+            report: &report,
+        },
+    )
+    .await
+    .unwrap();
+
+    let trip = b.pc.path().join("Trip");
+    assert_eq!(std::fs::read(trip.join("big.bin")).unwrap(), big);
+    assert_eq!(
+        std::fs::read_to_string(trip.join("Day 1/ছবি.txt")).unwrap(),
+        "hello"
+    );
+    assert!(trip.join("Day 1/empty").is_dir());
+    assert_eq!(std::fs::metadata(trip.join("zero")).unwrap().len(), 0);
+    let seen = seen.into_inner().unwrap();
+    let total = big.len() as u64 + 5;
+    assert!(seen.iter().all(|&(_, t)| t == total));
+    assert!(
+        seen.windows(2).all(|w| w[0].0 <= w[1].0),
+        "progress went backwards"
+    );
+    assert_eq!(seen.last().unwrap().0, total);
+}
+
+#[tokio::test]
+async fn uploads_a_folder_tree() {
+    let b = bench(|_| {}).await;
+    let src = b.pc.path().join("Album");
+    std::fs::create_dir_all(src.join("inner")).unwrap();
+    let big = bytes(3 << 20);
+    std::fs::write(src.join("inner/big.bin"), &big).unwrap();
+    std::fs::write(src.join("a.txt"), "a").unwrap();
+    std::fs::write(src.join("empty.txt"), "").unwrap();
+    let cancel = CancelToken::new();
+    let job = Job {
+        cancel: &cancel,
+        report: &quiet,
+    };
+    let made = upload(&b.storage, ObjectHandle::ROOT, &[src], &job)
+        .await
+        .unwrap();
+    assert_eq!(made.len(), 1);
+    let album = b.phone.path().join("Album");
+    assert_eq!(std::fs::read(album.join("inner/big.bin")).unwrap(), big);
+    assert_eq!(listing(&album), ["a.txt", "empty.txt", "inner"]);
+}
+
+#[tokio::test]
+async fn nothing_is_ever_overwritten() {
+    let b = bench(|p| std::fs::write(p.join("note.txt"), "phone").unwrap()).await;
+    let local = b.pc.path().join("Note.txt");
+    std::fs::write(&local, "computer").unwrap();
+    let cancel = CancelToken::new();
+    let job = Job {
+        cancel: &cancel,
+        report: &quiet,
+    };
+
+    let note = find(&b.storage, "note.txt").await;
+    download(&b.storage, &[note], b.pc.path(), &job)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), "computer");
+    assert_eq!(
+        std::fs::read_to_string(b.pc.path().join("note (1).txt")).unwrap(),
+        "phone"
+    );
+
+    upload(&b.storage, ObjectHandle::ROOT, &[local], &job)
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(b.phone.path().join("note.txt")).unwrap(),
+        "phone"
+    );
+    assert_eq!(
+        std::fs::read_to_string(b.phone.path().join("Note (1).txt")).unwrap(),
+        "computer"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_copy_leaves_nothing_behind() {
+    let b = bench(|p| std::fs::write(p.join("big.bin"), bytes(8 << 20)).unwrap()).await;
+    let cancel = CancelToken::new();
+    let report = |_: &str, done: u64, _: u64| {
+        if done > 1 << 20 {
+            cancel.cancel();
+        }
+    };
+    let big = find(&b.storage, "big.bin").await;
+    let result = download(
+        &b.storage,
+        &[big],
+        b.pc.path(),
+        &Job {
+            cancel: &cancel,
+            report: &report,
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(Failure::Cancelled)), "{result:?}");
+    assert!(listing(b.pc.path()).is_empty());
+
+    let local = b.pc.path().join("up.bin");
+    std::fs::write(&local, bytes(8 << 20)).unwrap();
+    let cancel = CancelToken::new();
+    let report = |_: &str, done: u64, _: u64| {
+        if done > 1 << 20 {
+            cancel.cancel();
+        }
+    };
+    let result = upload(
+        &b.storage,
+        ObjectHandle::ROOT,
+        &[local],
+        &Job {
+            cancel: &cancel,
+            report: &report,
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(Failure::Cancelled)), "{result:?}");
+    assert_eq!(listing(b.phone.path()), ["big.bin"]);
+    // The connection still works afterwards.
+    b.storage.list_objects(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn downloads_keep_the_modification_date() {
+    // Recent, so that the zone offset is today's. Phones report whole seconds.
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let date = SystemTime::UNIX_EPOCH + Duration::from_secs(now - 3600);
+    let b = bench(|p| {
+        std::fs::File::create(p.join("old.txt"))
+            .unwrap()
+            .set_modified(date)
+            .unwrap();
+    })
+    .await;
+    let cancel = CancelToken::new();
+    let old = find(&b.storage, "old.txt").await;
+    download(
+        &b.storage,
+        &[old],
+        b.pc.path(),
+        &Job {
+            cancel: &cancel,
+            report: &quiet,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::metadata(b.pc.path().join("old.txt"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        date
+    );
+}
+
+#[tokio::test]
+async fn the_demo_phone_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().join("demo");
+    demo::prepare(&dir).unwrap();
+    let device = demo::open(&dir).await.unwrap();
+    let storage = device.storages().await.unwrap().remove(0);
+    assert!(storage
+        .list_objects(None)
+        .await
+        .unwrap()
+        .iter()
+        .any(|o| o.filename == "DCIM"));
+}

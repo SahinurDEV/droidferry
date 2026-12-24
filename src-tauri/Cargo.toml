@@ -1,0 +1,38 @@
+[package]
+name = "droidferry"
+version = "0.1.0"
+description = "Move files between an Android phone and your computer over USB"
+authors = ["DroidFerry contributors"]
+license = "MIT"
+repository = "https://github.com/SahinurDEV/droidferry"
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+name = "droidferry_lib"
+crate-type = ["rlib"]
+doctest = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2.13", features = [] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures = "0.3"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+dirs = "6"
+# Pinned: the built-in demo phone uses the "virtual-device" feature, which
+# mtp-rs does not cover with SemVer.
+mtp-rs = { version = "=0.43.1", features = ["virtual-device"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
