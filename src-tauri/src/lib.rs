@@ -12,7 +12,7 @@ pub mod usb;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -33,6 +33,12 @@ const MAX_THUMB_FALLBACK: u64 = 2 << 20;
 #[derive(Default)]
 struct App {
     phone: Mutex<Option<MtpDevice>>,
+    /// The phone's storages as they were when it was connected. Asking the
+    /// phone for one again costs a question each time, and a folder listing
+    /// or a thumbnail has no use for fresh free-space numbers.
+    storages: Mutex<Vec<Arc<Storage>>>,
+    /// How long the last connecting and the last listing took, for the report.
+    times: Mutex<Vec<String>>,
     transfers: Mutex<HashMap<String, CancelToken>>,
 }
 
@@ -107,8 +113,37 @@ impl App {
             .ok_or_else(|| MtpError::NoDevice.into())
     }
 
+    /// The storage with free-space numbers of this moment.
     async fn storage(&self, id: &str) -> Answer<Storage> {
         Ok(self.phone()?.storage(StorageId(parse(id)?)).await?)
+    }
+
+    /// The storage as it was when the phone was connected: no question to
+    /// the phone. For everything that does not need the free space.
+    async fn known_storage(&self, id: &str) -> Answer<Arc<Storage>> {
+        let wanted = StorageId(parse(id)?);
+        let known = self
+            .storages
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.id() == wanted)
+            .cloned();
+        match known {
+            Some(storage) => Ok(storage),
+            None => Ok(Arc::new(self.storage(id).await?)),
+        }
+    }
+
+    fn forget_phone(&self) {
+        self.storages.lock().unwrap().clear();
+        self.phone.lock().unwrap().take();
+    }
+
+    fn note_time(&self, what: &str, line: String) {
+        let mut times = self.times.lock().unwrap();
+        times.retain(|t| !t.starts_with(what));
+        times.push(format!("{what}: {line}"));
     }
 }
 
@@ -141,10 +176,15 @@ async fn find_phones() -> Answer<Found> {
 }
 
 #[tauri::command]
-async fn usb_report() -> Answer<String> {
-    tauri::async_runtime::spawn_blocking(usb::report)
+async fn usb_report(app: State<'_, App>) -> Answer<String> {
+    let mut report = tauri::async_runtime::spawn_blocking(usb::report)
         .await
-        .map_err(|e| Problem::new("other", e.to_string()))
+        .map_err(|e| Problem::new("other", e.to_string()))?;
+    for line in app.times.lock().unwrap().iter() {
+        report.push_str(line);
+        report.push('\n');
+    }
+    Ok(report)
 }
 
 fn look_for_phones() -> Answer<Found> {
@@ -193,7 +233,8 @@ struct PhoneView {
 #[tauri::command]
 async fn connect(app: State<'_, App>, id: Option<String>, take_over: bool) -> Answer<PhoneView> {
     // Let go of the old session first: a phone accepts only one.
-    app.phone.lock().unwrap().take();
+    app.forget_phone();
+    let started = Instant::now();
     let device = match id {
         Some(id) => open_phone(parse(&id)?, take_over).await?,
         None => {
@@ -202,7 +243,17 @@ async fn connect(app: State<'_, App>, id: Option<String>, take_over: bool) -> An
             demo::open(&dir).await?
         }
     };
-    let view = describe(&device).await?;
+    let opened = started.elapsed();
+    let (view, storages) = describe(&device).await?;
+    app.note_time(
+        "Connecting",
+        format!(
+            "opened in {} ms, storages in {} ms",
+            opened.as_millis(),
+            (started.elapsed() - opened).as_millis()
+        ),
+    );
+    *app.storages.lock().unwrap() = storages.into_iter().map(Arc::new).collect();
     *app.phone.lock().unwrap() = Some(device);
     Ok(view)
 }
@@ -210,10 +261,10 @@ async fn connect(app: State<'_, App>, id: Option<String>, take_over: bool) -> An
 /// The connected phone again, with fresh free-space numbers.
 #[tauri::command]
 async fn phone_info(app: State<'_, App>) -> Answer<PhoneView> {
-    describe(&app.phone()?).await
+    Ok(describe(&app.phone()?).await?.0)
 }
 
-async fn describe(device: &MtpDevice) -> Answer<PhoneView> {
+async fn describe(device: &MtpDevice) -> Answer<(PhoneView, Vec<Storage>)> {
     let storages = device.storages().await?;
     if storages.is_empty() {
         return Err(Problem::new(
@@ -222,7 +273,7 @@ async fn describe(device: &MtpDevice) -> Answer<PhoneView> {
         ));
     }
     let (info, can) = (device.device_info(), device.capabilities());
-    Ok(PhoneView {
+    let view = PhoneView {
         name: info.model.clone(),
         can_upload: can.can_upload,
         can_delete: can.can_delete,
@@ -238,7 +289,8 @@ async fn describe(device: &MtpDevice) -> Answer<PhoneView> {
                 writable: s.info().is_writable,
             })
             .collect(),
-    })
+    };
+    Ok((view, storages))
 }
 
 #[tauri::command]
@@ -246,7 +298,7 @@ fn disconnect(app: State<'_, App>) {
     for cancel in app.transfers.lock().unwrap().values() {
         cancel.cancel();
     }
-    app.phone.lock().unwrap().take();
+    app.forget_phone();
 }
 
 /// Open a phone. With `take_over`, first stop `ptpcamerad`, the macOS camera
@@ -318,14 +370,19 @@ fn phone_item(o: ObjectInfo) -> Item {
 
 #[tauri::command]
 async fn list_phone(app: State<'_, App>, storage: String, folder: String) -> Answer<Vec<Item>> {
-    let storage = app.storage(&storage).await?;
+    let storage = app.known_storage(&storage).await?;
     let folder = transfer::parent_of(ObjectHandle(parse(&folder)?));
-    Ok(storage
-        .list_objects(folder)
-        .await?
-        .into_iter()
-        .map(phone_item)
-        .collect())
+    let started = Instant::now();
+    let found = storage.list_objects(folder).await?;
+    app.note_time(
+        "Last folder",
+        format!(
+            "{} items in {} ms",
+            found.len(),
+            started.elapsed().as_millis()
+        ),
+    );
+    Ok(found.into_iter().map(phone_item).collect())
 }
 
 fn check_name(name: &str) -> Answer<&str> {
@@ -422,7 +479,7 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
 /// get one.
 #[tauri::command]
 async fn thumbnail(app: State<'_, App>, storage: String, id: String) -> Answer<Option<String>> {
-    let storage = app.storage(&storage).await?;
+    let storage = app.known_storage(&storage).await?;
     let handle = ObjectHandle(parse(&id)?);
     if let Ok(bytes) = storage.thumbnail(handle).await {
         if !bytes.is_empty() {

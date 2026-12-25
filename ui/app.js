@@ -1054,14 +1054,18 @@ async function lookForPhones() {
         else $("#found").replaceChildren(...found.map((p) =>
           el("button", { className: "main", textContent: `Connect to ${p.name}`, onclick: () => connect(p.id) })));
         const fresh = found.find((p) => !tried.has(p.id));
-        if (fresh) { tried.add(fresh.id); await connect(fresh.id); }
+        // Once the user let DroidFerry stop the camera service, do it at the
+        // first try: without it the first try on a Mac is lost time.
+        if (fresh) { tried.add(fresh.id); await connect(fresh.id, MAC && !!recall("takeOver", "")); }
       } else if (phoneId !== null) {
         misses = ids.has(phoneId) ? 0 : misses + 1;
         if (misses > 1) { misses = 0; lost({ message: "The phone was unplugged." }); }
       }
     }
   }
-  setTimeout(lookForPhones, 2000);
+  // Look often while waiting for a phone, so that it opens soon after the
+  // cable goes in; with a phone open this only notices that it left.
+  setTimeout(lookForPhones, phone ? 2000 : 700);
 }
 
 // ---- Buttons ----

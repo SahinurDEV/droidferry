@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.1
+
+The phone opens sooner after the cable goes in.
+
+- DroidFerry looks for a phone about three times as often while it waits for one, so it notices the cable sooner.
+- On a Mac where you already let DroidFerry stop the macOS camera service, it now does so at the first try. Before, every connection first failed once and was tried again.
+- A folder listing and every thumbnail asked the phone one question more than needed. That question is gone, so folders and pictures appear sooner.
+- **Help → the report** now ends with how long connecting and the last folder took. If the phone is still slow, send those lines.
+
+**Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications, replacing the old one.
+
 ## 0.6.0
 
 A window that looks and works like Finder, and files that open straight from the phone.
