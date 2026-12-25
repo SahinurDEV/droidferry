@@ -113,7 +113,8 @@ check "what had arrived was not sent twice" test "$(grep -c "phone received Down
 
 # Another picture under a name that the phone folder has: DroidFerry asks, and Replace replaces.
 cp ../../src-tauri/demo/green-hills.jpg $w/send/photo.jpg; sleep 1
-$w/mouse drag 260 180 $empty; sleep 2; shot 9e-same-name-asks
+# The phone was plugged in again, so the window shows the top folders.
+$w/mouse drag 260 180 $download; sleep 2; shot 9e-same-name-asks
 check "the file on the phone is still the old one while DroidFerry asks" cmp ../../src-tauri/demo/river-morning.jpg $w/received/Download/photo.jpg
 $w/mouse click $title; sleep 0.5; key 'keystroke "r" using command down'
 check "Replace put the new file in place of the old one" wait_for cmp $w/send/photo.jpg $w/received/Download/photo.jpg
