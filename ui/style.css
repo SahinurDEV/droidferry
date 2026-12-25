@@ -52,6 +52,17 @@ main { flex: 1; min-height: 0; display: flex; }
 #places button { height: 26px; padding: 0 8px; display: flex; align-items: center; gap: 7px; }
 #places svg { width: 17px; height: 17px; flex: none; }
 #places span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#favourites { flex: none; max-height: 132px; overflow-y: auto; margin-right: -4px; padding-right: 4px; }
+#favourites button { display: flex; width: 100%; height: 26px; padding: 0 8px; align-items: center; gap: 7px; border: 0; background: none; text-align: left; border-radius: 6px; }
+#favourites svg { width: 17px; height: 17px; flex: none; }
+#favourites span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#import { flex: none; display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; margin-top: 6px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--chip); font-weight: 500; white-space: nowrap; }
+#import svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#import span { overflow: hidden; text-overflow: ellipsis; }
+.update { flex: none; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: rise .3s ease-out; }
+#side .update { width: 100%; height: 26px; margin-top: 6px; padding: 0 8px; }
+#side .update:hover, #welcome .update:hover { background: var(--accent); filter: brightness(1.1); }
+#welcome .update { position: absolute; right: 14px; top: 12px; padding: 3px 12px; }
 #side button:hover { background: var(--hover); }
 #side button.here { background: var(--held); }
 
@@ -62,6 +73,10 @@ main { flex: 1; min-height: 0; display: flex; }
 #toolbar button.on { background: var(--held); }
 #title { flex: 1 0.2 auto; min-width: 40px; padding: 14px 6px; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pair { display: flex; }
+#scope { flex: none; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--bar); border-bottom: 1px solid var(--line); font-size: 12px; color: var(--soft); white-space: nowrap; }
+#scope .pair { display: flex; gap: 2px; min-width: 0; }
+#scope button { border: 0; background: none; min-height: 0; padding: 2px 9px; border-radius: 5px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+#scope button.on { background: var(--held); font-weight: 600; }
 #filter { flex: 0 1 150px; min-width: 60px; width: 150px; height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 
 #files { flex: 1; overflow: auto; outline: none; }
@@ -234,6 +249,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .running .badge { background: none; color: var(--accent); }
 .running .badge::after { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 50%; border: 2.5px solid var(--glow); border-top-color: var(--accent); animation: spin .9s linear infinite; }
 .done .badge { background: var(--good); color: #fff; animation: pop .4s cubic-bezier(.3, 1.6, .5, 1); }
+.paused .badge { color: var(--accent); letter-spacing: 1px; }
 .failed .badge { background: var(--stop); color: #fff; animation: pop .4s cubic-bezier(.3, 1.6, .5, 1); }
 @keyframes pop { from { transform: scale(.3); } }
 .job-line { grid-column: 2; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
@@ -241,6 +257,9 @@ main { flex: 1; min-height: 0; display: flex; }
 .percent { flex: 1; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 #jobs button { padding: 1px 9px; min-height: 22px; }
 #jobs .x { border: 0; background: none; padding: 0 4px; font-size: 16px; line-height: 1; color: var(--soft); }
+#jobs .pause { border: 0; background: none; padding: 0 3px; min-height: 0; color: var(--soft); }
+#jobs .pause svg { display: block; width: 13px; height: 13px; fill: currentColor; }
+#jobs .pause:hover:not(:disabled), #jobs .x:hover:not(:disabled) { background: none; color: var(--ink); }
 .note { grid-column: 2; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 .failed .note { color: var(--ink); }
 .track { grid-column: 2; position: relative; height: 6px; margin: 13px 30px 4px 0; border-radius: 3px; background: var(--chip); }
@@ -274,6 +293,8 @@ dialog p { margin: 0 0 14px; color: var(--soft); overflow-wrap: anywhere; }
 #ask menu { margin-top: auto; padding-top: 16px; }
 #ask menu { justify-content: stretch; }
 #ask menu button { flex: 1; min-height: 28px; }
+/* Three answers stand under each other, as in a Mac alert. */
+#ask.three menu { flex-direction: column-reverse; gap: 6px; }
 #trouble { max-width: 540px; }
 #trouble ol { margin: 0 0 14px; padding-left: 20px; line-height: 1.6; }
 #trouble textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bar); color: inherit; font: 12px ui-monospace, Menlo, monospace; resize: vertical; }

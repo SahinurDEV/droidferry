@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+Seven things that make DroidFerry nicer to use every day.
+
+- **Import Photos.** A button in the sidebar copies the phone's camera folder to `Pictures/DroidFerry` on your Mac. What is already there is left alone, so every click brings only the new photos and videos. **Show** opens the folder in Finder.
+- **Pause and go on.** Every copy has a pause button. A big file that comes from the phone goes on in the middle, also after the cable was out. A file that goes to the phone starts again from its beginning: phones do not take half a file.
+- **Keep both, replace or skip.** Drop a file on a phone folder that has another file of that name, and DroidFerry asks what to do. Before, it always kept both. Replace removes the old file only when the new one is whole on the phone.
+- **Dock progress and a notification.** The Dock icon shows how far the copy is. When the copies finish while you are in another app, a notification says so and the Dock icon jumps once.
+- **Favourites.** Right-click a folder and choose **Add to Sidebar**. Your favourites are remembered for each phone.
+- **Search the whole phone.** Type in the search box and press Return, or choose **Whole Phone** under it. Every hit says in which folder it is; **Show in Its Folder** goes there.
+- **New version?** DroidFerry asks GitHub once at start for the newest version number and shows a button when there is one. Nothing about you or your files is sent.
+- In a question, ⌘ and the first letter of an answer chooses it, as in other Mac apps.
+
+**Install:** download `DroidFerry-macOS.dmg`, open it, and drag DroidFerry to Applications, replacing the old one. The app is not signed with a paid Apple certificate, so macOS blocks it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
+
 ## 0.6.1
 
 The phone opens sooner after the cable goes in.

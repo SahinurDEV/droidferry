@@ -92,9 +92,15 @@ function remember(key, value) {
   try { localStorage.setItem(key, value); } catch { /* only a convenience */ }
 }
 
-/** Ask for a yes. Resolves to false on cancel. */
-function ask({ title, text = "", yes, danger = false }) {
+/** Ask for a yes. Resolves to "yes", to "other" for a third answer, or to "" on cancel. */
+function ask({ title, text = "", yes, no = "Cancel", other = "", danger = false }) {
   const box = $("#ask");
+  const third = $("button[value=other]", box);
+  third.hidden = !other;
+  third.textContent = other;
+  third.onclick = () => box.close("other");
+  box.classList.toggle("three", !!other);
+  $("button[value=no]", box).textContent = no;
   $("h2", box).textContent = title;
   $("p", box).textContent = text;
   $("p", box).hidden = !text;
@@ -106,8 +112,18 @@ function ask({ title, text = "", yes, danger = false }) {
   box.showModal();
   // Enter must not delete by accident.
   (danger ? $("button[value=no]", box) : ok).focus();
-  return new Promise((done) => { box.onclose = () => done(box.returnValue === "yes"); });
+  return new Promise((done) => { box.onclose = () => done(box.returnValue); });
 }
+
+// As in a Mac alert: Command and the first letter of an answer chooses it.
+$("#ask").addEventListener("keydown", (e) => {
+  if (!(MAC ? e.metaKey : e.altKey) || e.key.length !== 1) return;
+  const button = [...$("#ask").querySelectorAll("button:not([hidden])")]
+    .find((b) => b.textContent[0]?.toLowerCase() === e.key.toLowerCase());
+  if (!button) return;
+  e.preventDefault();
+  button.click();
+});
 
 // ---- The open folder ----
 
@@ -128,6 +144,8 @@ let sort = { key: "name", up: true };
 let view = recall("view", "grid");
 let loads = 0;
 const seen = new Map(); // folders that were read before: shown at once, then read again
+let search = null; // a search of the whole phone: { text, hits, done, all, id }
+let favourites = []; // [{ storage: its name, names: the folders that lead there }]
 
 const here = () => trail.at(-1)?.id ?? "0";
 const store = () => phone?.storages.find((s) => s.id === storage);
@@ -167,20 +185,23 @@ async function load({ quiet = false, select } = {}) {
   if (select) list.querySelector(".item.on")?.scrollIntoView({ block: "nearest" });
 }
 
-function enter() {
+function enter(select) {
   $("#filter").value = "";
+  stopSearch();
   selected.clear();
   cursor = -1;
   closeMenu();
-  return load();
+  return load({ select });
 }
-function go(next) {
+function go(next, select) {
   past.push(trail);
   future = [];
   trail = next;
-  return enter();
+  return enter(select);
 }
-const into = (item) => go([...trail, { id: item.id, name: item.name }]);
+/** The folders that lead to an item: those of a search hit, or the open ones. */
+const trailOf = (item) => (item.ids ? item.ids.map((id, i) => ({ id, name: item.names[i] })) : trail);
+const into = (item) => go([...trailOf(item), { id: item.id, name: item.name }]);
 function up() { if (trail.length) go(trail.slice(0, -1)); }
 function back() {
   if (!past.length) return;
@@ -234,6 +255,7 @@ function drawFrame() {
     return button;
   }));
   for (const b of $("#places").children) b.classList.toggle("here", b.dataset.folder === trail[0]?.id);
+  drawScope();
 }
 
 function drawPlaces(all) {
@@ -241,6 +263,103 @@ function drawPlaces(all) {
   $("#places").replaceChildren(...roots.map((f) =>
     folderButton(f.id, f.name, [f.name], () => go([{ id: f.id, name: f.name }]), svg(ICONS.folder), el("span", { textContent: f.name }))));
   for (const b of $("#places").children) b.classList.toggle("here", b.dataset.folder === trail[0]?.id);
+  $("#import").hidden = !camera();
+}
+
+// ---- Favourites: folders that the user put in the sidebar ----
+
+const favouriteKey = () => `favourites:${phone.name}`;
+const sameWay = (a, b) => a.storage === b.storage && a.names.join("\n") === b.names.join("\n");
+const wayOf = (item) => ({ storage: store().name, names: [...trailOf(item).map((t) => t.name), item.name] });
+const isFavourite = (item) => favourites.some((f) => sameWay(f, wayOf(item)));
+
+function readFavourites() {
+  try {
+    const all = JSON.parse(recall(favouriteKey(), "[]"));
+    favourites = all.filter((f) => typeof f.storage === "string" && Array.isArray(f.names) && f.names.length
+      && f.names.every((n) => typeof n === "string"));
+  } catch { favourites = []; }
+}
+
+function drawFavourites() {
+  const box = $("#favourites");
+  box.hidden = $("#favourites-title").hidden = !favourites.length;
+  box.replaceChildren(...favourites.map((f) => {
+    const name = f.names.at(-1);
+    const button = el("button", { title: f.names.join(" › "), onclick: () => openWay(f) },
+      svg(ICONS.folder), el("span", { textContent: name }));
+    button.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showMenu(e.clientX, e.clientY, [["Remove from Sidebar", () => setFavourite(f, false)]]);
+    };
+    return button;
+  }));
+}
+
+function setFavourite(way, on) {
+  favourites = favourites.filter((f) => !sameWay(f, way));
+  if (on) favourites.push(way);
+  remember(favouriteKey(), JSON.stringify(favourites));
+  drawFavourites();
+}
+
+/** Go to a folder that is known by its names only. */
+async function openWay(way) {
+  const found = phone.storages.find((s) => s.name === way.storage);
+  if (!found) return notice(`${way.storage} is not on the phone now.`);
+  try {
+    const next = [];
+    for (const name of way.names) {
+      const inside = await invoke("list_phone", { storage: found.id, folder: next.at(-1)?.id ?? "0" });
+      const folder = inside.find((i) => i.folder && i.name === name);
+      if (!folder) throw { message: `The folder ${name} is no longer on the phone.` };
+      next.push({ id: folder.id, name });
+    }
+    if (found.id !== storage) await useStorage(found.id);
+    go(next);
+  } catch (e) { complain(e); }
+}
+
+// ---- Searching the whole phone ----
+
+function drawScope() {
+  const text = $("#filter").value.trim();
+  $("#scope").hidden = !text;
+  $("#scope-here").textContent = `“${hereName()}”`;
+  $("#scope-here").classList.toggle("on", !search);
+  $("#scope-all").classList.toggle("on", !!search);
+}
+
+function stopSearch() {
+  if (search && !search.done) invoke("cancel_transfer", { transfer: search.id });
+  search = null;
+}
+
+let searchTimer;
+function searchPhone() {
+  clearTimeout(searchTimer);
+  stopSearch();
+  const text = $("#filter").value.trim();
+  if (!text || !phone) return draw();
+  const mine = (search = { text, hits: [], done: false, all: true, id: `search-${++copies}` });
+  selected.clear();
+  cursor = -1;
+  const found = new Channel();
+  let drawn = 0;
+  found.onmessage = (batch) => {
+    if (search !== mine) return;
+    mine.hits.push(...batch);
+    // Not for every folder: a phone has thousands of them.
+    if (performance.now() - drawn > 400) { drawn = performance.now(); draw(); }
+  };
+  const end = (all, e) => {
+    if (search !== mine) return;
+    Object.assign(mine, { done: true, all, problem: e && e.code !== "cancelled" ? messageOf(e) : "" });
+    draw();
+  };
+  invoke("search_phone", { transfer: mine.id, storage, text, found }).then((all) => end(all), (e) => end(true, e));
+  draw();
 }
 
 /** Grey shapes while a folder is read for the first time. */
@@ -257,8 +376,8 @@ function draw(problem) {
   for (const i of items) i.time ??= i.modified ? Date.parse(i.modified) : 0;
   const order = (a, b) =>
     (key === "size" ? a.size - b.size : key === "date" ? a.time - b.time : 0) || byName.compare(a.name, b.name);
-  shown = items
-    .filter((i) => !i.hidden && i.name.toLowerCase().includes(want))
+  shown = (search ? search.hits : items)
+    .filter((i) => !i.hidden && (search || i.name.toLowerCase().includes(want)))
     .sort((a, b) => b.folder - a.folder || (rising ? order(a, b) : order(b, a)));
   selected = new Set(chosen().map((i) => i.id));
   cursor = Math.min(cursor, shown.length - 1);
@@ -270,12 +389,14 @@ function draw(problem) {
       textContent: label + (key === k ? (rising ? " ↑" : " ↓") : ""),
       onclick: () => sortBy(k),
     });
-  const empty = problem || (want ? "Nothing here matches the search."
+  const empty = problem || (search ? search.problem || (search.done ? "Nothing on the phone matches the search." : "Searching the phone…")
+    : want ? "Nothing here matches the search. Press Return to search the whole phone."
     : canReceive() ? "This folder is empty. Drop files here to copy them to the phone." : "This folder is empty.");
-  list.className = view;
+  // What a search found is a list, so that there is room to say where it is.
+  list.className = search ? "list" : view;
   list.replaceChildren(
     el("div", { className: "heads" }, head("Name", "name"), head("Date Modified", "date"), head("Size", "size"),
-      el("button", { className: "kind", tabIndex: -1, textContent: "Kind", disabled: true })),
+      el("button", { className: "kind", tabIndex: -1, textContent: search ? "Where" : "Kind", disabled: true })),
     ...(shown.length ? shown.map(drawItem) : [el("p", { className: "empty" }, svg(ICONS.folder), empty)]));
   drawFrame();
   mark();
@@ -294,7 +415,8 @@ function drawItem(item, i) {
     el("span", { className: "name", textContent: item.name }),
     el("span", { className: "date", textContent: item.time ? dates.format(item.time) : "" }),
     el("span", { className: "size", textContent: item.folder ? "--" : bytes(item.size) }),
-    el("span", { className: "kind", textContent: kindName(item) }));
+    el("span", { className: "kind", textContent: item.names ? item.names.join(" › ") || store().name : kindName(item) }));
+  if (item.names) node.title = [store().name, ...item.names, item.name].join(" › ");
   node.dataset.i = i;
   node.id = `item-${i}`;
   node.setAttribute("role", "option");
@@ -317,7 +439,9 @@ function mark() {
   const size = some.reduce((n, i) => n + (i.folder ? 0 : i.size), 0);
   $("#status").textContent = some.length
     ? `${some.length} of ${shown.length} selected${size ? `, ${bytes(size)}` : ""}`
-    : count(shown.length);
+    : !search ? count(shown.length)
+    : !search.done ? `${count(shown.length)} found, still searching…`
+    : `${count(shown.length)} found${search.all ? "" : " (only the first are shown)"}`;
 }
 
 function pick(i, { add = false, range = false } = {}) {
@@ -361,7 +485,7 @@ list.onkeydown = (e) => {
     const second = nodes.findIndex((n) => n.offsetTop !== nodes[0].offsetTop);
     return second < 0 ? nodes.length : second;
   };
-  const grid = view === "grid";
+  const grid = view === "grid" && !search;
   const command = MAC ? e.metaKey : e.ctrlKey;
   const one = () => (chosen().length === 1 ? chosen()[0] : shown[cursor]);
   const openOne = () => one() && open(one());
@@ -425,7 +549,7 @@ function edit(node, value, done) {
 
 /** Like Finder: a new folder appears with its name ready to be typed over. */
 function newFolder() {
-  if (!phone?.can_create_folder || !canReceive() || list.querySelector("input")) return;
+  if (search || !phone?.can_create_folder || !canReceive() || list.querySelector("input")) return;
   const taken = new Set(items.map((i) => i.name.toLowerCase()));
   let name = "untitled folder";
   for (let n = 2; taken.has(name); n++) name = `untitled folder ${n}`;
@@ -446,7 +570,7 @@ function newFolder() {
 
 function rename() {
   const [item, more] = chosen();
-  if (!item || more || !phone.can_rename) return;
+  if (search || !item || more || !phone.can_rename) return;
   const node = $(`#item-${shown.indexOf(item)}`);
   if (!node || $("input", node)) return;
   edit(node, item.name, async (name) => {
@@ -460,7 +584,7 @@ function rename() {
 
 async function remove() {
   const some = chosen();
-  if (!some.length || !phone.can_delete) return;
+  if (search || !some.length || !phone.can_delete) return;
   const what = some.length === 1 ? `"${some[0].name}"` : count(some.length);
   const text = some.some((i) => i.folder)
     ? "Folders are deleted with everything inside them. The phone has no Trash: this cannot be undone."
@@ -494,12 +618,18 @@ function actions() {
   if (some.length) {
     out.push(["Open", () => open(one), { off: !single, keys: key("⌘O") }]);
     if (single && !one.folder) out.push(["Quick Look", () => open(one, true), { keys: "Space" }]);
+    if (single && one.ids) out.push(["Show in Its Folder", () => go(trailOf(one), [one.id])]);
+    if (single && one.folder) {
+      const on = isFavourite(one);
+      out.push([on ? "Remove from Sidebar" : "Add to Sidebar", () => setFavourite(wayOf(one), !on)]);
+    }
+    if (search) return out;
     out.push(null);
     if (phone.can_rename) out.push(["Rename", rename, { off: !single, keys: key("↩", "F2") }]);
     if (phone.can_delete) out.push([single ? "Delete" : `Delete ${some.length} Items`, remove, { keys: key("⌘⌫", "Del") }]);
     out.push(null);
   }
-  if (phone.can_create_folder && canReceive()) out.push(["New Folder", newFolder, { keys: key("⇧⌘N") }]);
+  if (!search && phone.can_create_folder && canReceive()) out.push(["New Folder", newFolder, { keys: key("⇧⌘N") }]);
   out.push(["Refresh", () => load(), { keys: key("⌘R", "F5") }], null,
     [view === "grid" ? "Show as List" : "Show as Icons", () => setView(view === "grid" ? "list" : "grid")],
     ...[["Name", "name"], ["Date Modified", "date"], ["Size", "size"]].map(([label, k]) =>
@@ -599,18 +729,61 @@ let copies = 0;
 let finished = 0; // since the list was last idle: gives each job its number
 let tidy;
 const active = (job) => job.state === "waiting" || job.state === "running";
+const held = (job) => active(job) || job.state === "paused"; // not given up, not finished
 const baseName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
-function copyToPhone(paths, folder = { id: here(), name: hereName(), names: trail.map((t) => t.name) }) {
+/** The dropped files whose names the phone folder has for other files. */
+async function inTheWay(paths, folder) {
+  // While a copy runs the phone is not asked: the answer would come too late.
+  const there = copying ? seen.get(`${storage}:${folder.id}`) : await invoke("list_phone", { storage, folder: folder.id });
+  if (!there) return [];
+  const files = new Map(there.filter((i) => !i.folder).map((i) => [i.name.toLowerCase(), i.size]));
+  const FOUR_GB = 0xffffffff; // a phone that cannot say more says this
+  return (await invoke("local_items", { paths })).filter((mine) => {
+    const size = files.get(mine.name.toLowerCase());
+    return !mine.folder && size !== undefined && size !== mine.size && !(size === FOUR_GB && mine.size > FOUR_GB);
+  });
+}
+
+async function copyToPhone(paths, folder = { id: here(), name: hereName(), names: trail.map((t) => t.name) }) {
   if (!paths.length) return notice("That app does not hand over a file. Drag it to the desktop first, then drop it here.");
   if (!phone) return notice("Connect a phone first, then drop the files again.");
   if (!canReceive()) return notice("This phone storage is read-only.");
+  const [to, place] = [phone, store()];
+  let sameName = "both";
+  const clash = await inTheWay(paths, folder).catch(() => []);
+  if (clash.length) {
+    const answer = await ask({
+      title: clash.length === 1 ? `“${clash[0].name}” is already in ${folder.name}` : `${clash.length} of these files are already in ${folder.name}`,
+      text: `The ${clash.length === 1 ? "file" : "files"} on the phone ${clash.length === 1 ? "is" : "are"} not the same. Replacing cannot be undone.`,
+      yes: "Keep Both", other: "Replace", no: paths.length === clash.length ? "Cancel" : "Skip",
+    });
+    if (!answer && paths.length === clash.length) return;
+    sameName = { yes: "both", other: "replace" }[answer] ?? "skip";
+  }
+  if (phone !== to) return notice("The phone went away. Drop the files again when it is back.");
   copy({
     title: `${paths.length === 1 ? baseName(paths[0]) : count(paths.length)} to ${folder.name}`,
     command: "copy_to_phone",
-    args: { storage, folder: folder.id, paths },
+    args: { storage: place.id, folder: folder.id, paths, sameName },
     folder,
-    where: { storage: store().name, names: folder.names },
+    where: { storage: place.name, names: folder.names },
+  });
+}
+
+const camera = () => roots.find((f) => f.name.toUpperCase() === "DCIM");
+
+/** Copy what the camera folder has and this computer does not. */
+function importPhotos() {
+  const folder = camera();
+  if (!folder) return;
+  if (jobs.some((j) => held(j) && j.importing)) return notice("The photos are being imported already.");
+  copy({
+    title: "New photos to Pictures",
+    command: "import_photos",
+    args: { storage, folder: folder.id },
+    importing: folder.name,
+    where: { storage: store().name, names: [] },
   });
 }
 
@@ -621,6 +794,34 @@ function copy(job) {
   const first = job.opens ? jobs.findIndex((j) => j.state === "waiting") : -1;
   jobs.splice(first < 0 ? jobs.length : first, 0, job);
   runCopies();
+}
+
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+let ended = []; // copies that finished since the last word about them
+let docked = 0;
+
+/** The progress of the running copy on the Dock icon. */
+function dock(now = false) {
+  const time = performance.now();
+  if (!now && time - docked < 500) return;
+  docked = time;
+  const status = !copying ? "none" : copying.total ? "normal" : "indeterminate";
+  appWindow.setProgressBar({ status, progress: Math.floor(percentOf(copying ?? {})) }).catch(() => {});
+}
+
+/** Say that the copies are finished, if the user is looking at something else. */
+async function announce() {
+  const all = ended;
+  ended = [];
+  if (!all.length || jobs.some(active) || document.hasFocus()) return;
+  const bad = all.filter((j) => j.state === "failed").length;
+  const title = bad ? "Some files did not go" : all.length === 1 ? "Copy finished" : `${all.length} copies finished`;
+  const body = all.length === 1 ? `${all[0].title}: ${noteOf(all[0])}` : all.map((j) => j.title).join(", ");
+  appWindow.requestUserAttention(2).catch(() => {}); // the Dock icon jumps once
+  try {
+    const { isPermissionGranted, requestPermission, sendNotification } = window.__TAURI__.notification;
+    if ((await isPermissionGranted()) || (await requestPermission()) === "granted") sendNotification({ title, body });
+  } catch { /* the list in the window says it too */ }
 }
 
 async function runCopies() {
@@ -635,9 +836,11 @@ async function runCopies() {
     await run(job);
     copying = null;
     if (job.state !== "waiting") finished++;
+    if (!job.opens && (job.state === "done" || job.state === "failed")) ended.push(job);
     drawJobs();
   }
   drawPictures();
+  announce();
   // Finished copies leave by themselves. Those that need a look stay.
   tidy = setTimeout(() => !copying && drop(...jobs.filter((j) => j.state === "done")), 8000);
 }
@@ -658,8 +861,10 @@ async function run(job) {
     if (job.cancelled) throw { code: "cancelled" };
     job.result = await invoke(job.command, { transfer: job.id, progress, ...job.args });
     job.state = job.result.failed.length ? "failed" : "done";
+    job.pausing = false;
   } catch (e) {
     if (job.cancelled) drop(job);
+    else if (job.pausing) Object.assign(job, { state: "paused", pausing: false });
     else if (e.code === "cancelled" || !(await invoke("phone_info").then(() => true, () => false))) {
       // The phone went away. The copy goes on when it is back.
       Object.assign(job, { state: "waiting", stale: true });
@@ -693,6 +898,10 @@ async function locate(job) {
       if (!same) throw { message: `${file.name} is no longer on the phone.` };
       file.id = same.id;
     }
+  } else if (job.importing) {
+    const camera = (await inside(folder)).find((i) => i.folder && i.name === job.importing);
+    if (!camera) throw { message: `The folder ${job.importing} is no longer on the phone.` };
+    args.folder = camera.id;
   } else args.folder = job.folder.id = folder;
   job.stale = false;
 }
@@ -703,8 +912,33 @@ function forget(job) {
 }
 
 function drop(...gone) {
-  for (const job of gone) if (jobs.includes(job)) jobs.splice(jobs.indexOf(job), 1);
+  for (const job of gone) {
+    if (!jobs.includes(job)) continue;
+    jobs.splice(jobs.indexOf(job), 1);
+    // A file that was half here to be gone on with is of no use now.
+    if (job.state !== "done") invoke("forget_transfer", { transfer: job.id });
+  }
   drawJobs();
+}
+
+/** Stop a copy for now. What has arrived stays, and "resume" goes on from there. */
+function pause(job) {
+  if (job.state === "running") {
+    job.pausing = true;
+    invoke("cancel_transfer", { transfer: job.id, pause: true });
+    return drawJobs();
+  }
+  if (job.state !== "waiting") return;
+  forget(job);
+  job.state = "paused";
+  drawJobs();
+}
+
+function resume(job) {
+  if (job.state !== "paused") return;
+  if (!jobs.some(active)) finished = 0;
+  job.state = "waiting";
+  runCopies();
 }
 
 /** Stop a copy that runs or waits; take any other off the list. */
@@ -739,6 +973,7 @@ function noteOf(job) {
   }
   if (job.state === "running") {
     if (job.cancelled) return "Stopping…";
+    if (job.pausing) return "Pausing…";
     if (!job.total) return job.opens ? "Getting it from the phone…" : job.file;
     const [from, at] = [job.marks[0], job.marks.at(-1)];
     const speed = at[0] - from[0] > 1000 ? ((at[1] - from[1]) / (at[0] - from[0])) * 1000 : 0;
@@ -750,11 +985,18 @@ function noteOf(job) {
       speed && left((job.total - job.done) / speed),
     ].filter(Boolean).join(" · ");
   }
+  if (job.state === "paused") {
+    const way = job.total ? ` at ${Math.floor(percentOf(job))}%` : "";
+    return phone?.name === job.phone ? `Paused${way}` : `Paused${way}. Waits for ${job.phone}`;
+  }
   const result = job.result;
   if (!result) return job.problem;
   const [bad] = result.failed;
   if (bad) return `${count(result.failed.length, "file")} did not go. ${bad.name}: ${bad.message}`;
   if (job.opens) return job.args.look ? "Shown in Quick Look" : `Opened on your ${MAC ? "Mac" : "computer"}`;
+  if (job.importing) return result.copied
+    ? `${count(result.copied, "new file")} in Pictures › DroidFerry`
+    : "Nothing new: everything is on this Mac already";
   if (!result.copied) return result.skipped ? "Already there, nothing to copy" : "Done";
   return `Copied ${count(result.copied, "file")}${result.skipped ? `, ${result.skipped} already there` : ""}`;
 }
@@ -765,18 +1007,21 @@ function drawJobs() {
   const busy = jobs.filter(active).length;
   const all = finished + busy;
   $("#copies").hidden = !jobs.length;
+  dock(true);
+  const waits = jobs.filter((j) => j.state === "paused").length;
   $("#copies-title").textContent = busy
     ? copying ? `${copying.opens ? "Opening" : "Copying"}${all > 1 ? ` ${finished + 1} of ${all}` : ""}` : "Copies wait for the phone"
+    : waits ? "Paused"
     : jobs.some((j) => j.state === "failed") ? "Some files did not go" : "All done";
-  $("#copies-count").textContent = busy > 1 && copying ? `${busy - 1} waiting` : "";
-  $("#copies-button").textContent = busy ? "Cancel all" : "Clear";
-  const rank = ["running", "waiting", "failed", "done"];
+  $("#copies-count").textContent = [busy > 1 && copying && `${busy - 1} waiting`, busy && waits && `${waits} paused`].filter(Boolean).join(", ");
+  $("#copies-button").textContent = busy || waits ? "Cancel all" : "Clear";
+  const rank = ["running", "waiting", "paused", "failed", "done"];
   const order = [...jobs].sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state));
   // Rows stay what they are, so that what moves on them is not started again.
   const box = $("#jobs");
   let waiting = finished + (copying ? 1 : 0);
   order.forEach((job, i) => {
-    job.badge = { running: finished + 1, done: "✓", failed: "!" }[job.state] ?? (phone?.name === job.phone ? ++waiting : "…");
+    job.badge = { running: finished + 1, done: "✓", failed: "!", paused: "II" }[job.state] ?? (phone?.name === job.phone ? ++waiting : "…");
     const row = rowOf(job);
     if (box.children[i] !== row) box.insertBefore(row, box.children[i] ?? null);
     paint(job);
@@ -796,6 +1041,8 @@ function rowOf(job) {
       el("strong", { textContent: job.opens ? `Open ${job.title}` : job.title }),
       el("span", { className: "percent" }),
       el("button", { className: "retry", textContent: "Retry", onclick: () => retry(job) }),
+      el("button", { className: "show", textContent: "Show", onclick: () => invoke("show_folder", { path: job.result.place }).catch(complain) }),
+      el("button", { className: "pause", onclick: () => (job.state === "paused" ? resume(job) : pause(job)) }),
       el("button", { className: "x", textContent: "×", onclick: () => cancel(job) })),
     track,
     el("div", { className: "note" }));
@@ -813,9 +1060,21 @@ function paint(job) {
   const running = job.state === "running";
   $(".percent", row).textContent = running && job.total ? `${Math.floor(percentOf(job))}%` : "";
   $(".retry", row).hidden = job.state !== "failed";
+  $(".show", row).hidden = !(job.result?.place && job.state !== "running" && job.state !== "waiting");
+  const stop = $(".pause", row);
+  const rests = job.state === "paused";
+  stop.hidden = !!job.opens || !held(job);
+  stop.disabled = !!job.cancelled || !!job.pausing;
+  if (stop.dataset.rests !== String(rests)) {
+    stop.dataset.rests = rests;
+    stop.replaceChildren(svg(rests ? '<path d="M7 4.5l13 7.5-13 7.5z"/>' : '<path d="M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.200z"/>', "0 0 24 24"));
+    stop.title = rests ? "Go on with this copy" : "Pause this copy";
+    stop.setAttribute("aria-label", `${rests ? "Go on with" : "Pause"} ${job.title}`);
+  }
+  if (job === copying) dock();
   const x = $(".x", row);
-  x.title = active(job) ? "Cancel this copy" : "Remove from the list";
-  x.setAttribute("aria-label", active(job) ? `Cancel ${job.title}` : `Remove ${job.title} from the list`);
+  x.title = held(job) ? "Cancel this copy" : "Remove from the list";
+  x.setAttribute("aria-label", held(job) ? `Cancel ${job.title}` : `Remove ${job.title} from the list`);
   x.disabled = !!job.cancelled;
   const track = $(".track", row);
   track.classList.toggle("unknown", !job.total);
@@ -840,8 +1099,11 @@ window.addEventListener("mousemove", async (e) => {
   grab = null;
   if (!shown.includes(item)) return;
   if (!selected.has(item.id)) pick(shown.indexOf(item));
-  const items = chosen().map(({ id, name, folder }) => ({ storage, id, name, folder }));
-  outgoing = { storage: store().name, names: trail.map((t) => t.name) };
+  // What a search found can lie in many folders: only what lies with the
+  // grabbed one goes along, so that it can be found again by its place.
+  const side = (i) => (i.ids ?? []).join("/");
+  const items = chosen().filter((i) => side(i) === side(item)).map(({ id, name, folder }) => ({ storage, id, name, folder }));
+  outgoing = { storage: store().name, names: trailOf(item).map((t) => t.name) };
   draggingOut = true;
   const began = await invoke("drag_files_out", { items }).catch(complain);
   if (!began) draggingOut = false; // otherwise "drag-ended" says when
@@ -874,7 +1136,7 @@ listen("file-promised", ({ payload }) => {
 const scaleOf = () => (MAC ? 1 : window.devicePixelRatio);
 const SPRING = 900; // hold files over a folder this long to open it
 
-let held = null; // the folder under the held files: { id, name, node, opens }
+let over = null; // the folder under the held files: { id, name, node, opens }
 let spring;
 
 /** Where files would go at this point: a folder under it, or the open one. */
@@ -882,7 +1144,7 @@ function targetAt({ x, y }) {
   const scale = scaleOf();
   const node = document.elementFromPoint(x / scale, y / scale);
   const item = itemAt(node);
-  const names = trail.map((t) => t.name);
+  const names = (item ?? {}).names ?? trail.map((t) => t.name);
   if (item?.folder)
     return { id: item.id, name: item.name, names: [...names, item.name], node: node.closest(".item"), opens: () => into(item) };
   // The path at the bottom and the folders in the sidebar take files too.
@@ -894,17 +1156,17 @@ function targetAt({ x, y }) {
 
 function letGo() {
   clearTimeout(spring);
-  held?.node.classList.remove("over");
-  held = null;
+  over?.node.classList.remove("over");
+  over = null;
   $("#dropping").hidden = true;
 }
 
 function holdOver(position) {
   if (!canReceive() || $("dialog[open]")) return letGo();
   const target = targetAt(position);
-  if (held?.node !== target.node || held.id !== target.id) {
+  if (over?.node !== target.node || over.id !== target.id) {
     letGo();
-    held = target;
+    over = target;
     target.node.classList.add("over");
     $("#dropping").textContent = `Drop to copy to ${target.name}`;
     $("#dropping").hidden = false;
@@ -942,10 +1204,12 @@ function show(info, id) {
   pictures.clear();
   pictureQueue = [];
   seen.clear();
+  stopSearch();
+  $("#filter").value = "";
   if (!info) {
     // What still has to be copied waits for the phone to come back. A file
     // that was only to be looked at does not.
-    for (const job of jobs.filter(active)) {
+    for (const job of jobs.filter(held)) {
       job.stale = true;
       if (job.state === "waiting") forget(job);
       if (job.opens) jobs.splice(jobs.indexOf(job), 1);
@@ -954,6 +1218,8 @@ function show(info, id) {
   }
   $("#phone-name").textContent = info.name;
   $("#phone-name").title = info.name;
+  readFavourites();
+  drawFavourites();
   useStorage(info.storages[0].id);
   runCopies();
 }
@@ -1088,7 +1354,20 @@ $("#close-trouble").onclick = () => $("#trouble").close();
 $("#disconnect").onclick = () => { invoke("disconnect"); show(null); };
 $("#back").onclick = back;
 $("#forward").onclick = forward;
-$("#filter").oninput = () => draw();
+$("#filter").oninput = () => {
+  if (!search) return draw();
+  // Not for every letter: each search asks the phone about all its folders.
+  clearTimeout(searchTimer);
+  if (!$("#filter").value.trim()) { stopSearch(); return draw(); }
+  searchTimer = setTimeout(searchPhone, 400);
+};
+$("#filter").onkeydown = (e) => {
+  if (e.key === "Enter" && $("#filter").value.trim()) { e.preventDefault(); searchPhone(); }
+  if (e.key === "Escape" && search) { e.preventDefault(); stopSearch(); draw(); }
+};
+$("#scope-here").onclick = () => { clearTimeout(searchTimer); stopSearch(); draw(); };
+$("#scope-all").onclick = searchPhone;
+$("#import").onclick = importPhotos;
 $("#as-grid").onclick = () => setView("grid");
 $("#as-list").onclick = () => setView("list");
 $("#new").onclick = newFolder;
@@ -1098,9 +1377,31 @@ $("#more").onclick = () => {
   showMenu(left, bottom + 4, actions());
 };
 $("#copies-button").onclick = () => {
-  const busy = jobs.some(active);
-  for (const job of [...jobs]) if (!busy || active(job)) cancel(job);
+  const busy = jobs.some(held);
+  for (const job of [...jobs]) if (!busy || held(job)) cancel(job);
 };
+
+/** Ask GitHub once for the number of the newest DroidFerry. Nothing else is sent. */
+async function lookForUpdate() {
+  try {
+    const mine = await window.__TAURI__.app.getVersion();
+    const answer = await fetch("https://api.github.com/repos/SahinurDEV/droidferry/releases/latest",
+      { headers: { Accept: "application/vnd.github+json" } });
+    if (!answer.ok) return;
+    const newest = String((await answer.json()).tag_name ?? "").replace(/^v/, "");
+    if (!/^\d+(\.\d+){1,3}$/.test(newest)) return;
+    const [a, b] = [newest, mine].map((v) => v.split(".").map(Number));
+    const at = a.findIndex((n, i) => n !== (b[i] ?? 0));
+    if (at < 0 || a[at] < (b[at] ?? 0)) return;
+    for (const button of document.querySelectorAll(".update")) {
+      button.textContent = `Get DroidFerry ${newest}`;
+      button.title = `You have ${mine}. This downloads the new one with your browser.`;
+      button.hidden = false;
+      button.onclick = () => invoke("get_update").then(
+        () => notice("Your browser downloads the new DroidFerry. Open it and drag it to Applications."), complain);
+    }
+  } catch { /* no network: ask again the next time */ }
+}
 // Keys that work wherever the pointer is, as in Finder.
 window.addEventListener("keydown", (e) => {
   if (!phone || !(MAC ? e.metaKey : e.ctrlKey) || $("dialog[open]") || !menuBox.hidden) return;
@@ -1117,4 +1418,5 @@ window.addEventListener("keydown", (e) => {
 (async () => {
   if (await invoke("wants_demo")) await connect(null);
   lookForPhones();
+  lookForUpdate();
 })();

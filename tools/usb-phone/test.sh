@@ -21,7 +21,7 @@ owner() { ioreg -c IOUSBHostInterface -r -l -w0 | grep -A40 'MTP@0' | grep -q "U
 key() { osascript -e "tell application \"System Events\" to $*"; }
 # Points in the window, which is always put at 380,40 with size 640x600. The sidebar is 168 wide
 # and the toolbar 52 high; icons are in four columns of 107.5 with 6 between them.
-dcim="614 146"; download="841 146"; fourth="954 146"; empty="800 420"; storage="464 165"; help="700 613"; new_folder="860 437"; delete="761 393"
+dcim="614 146"; download="841 146"; fourth="954 146"; empty="800 420"; storage="464 165"; help="700 613"; new_folder="860 437"; delete="761 393"; import="464 618"; first_row="700 160"; title="700 66"
 
 echo unplugged > $w/state
 sudo $w/usb_phone $w/state $w/phone $w/received > "$out/phone.log" 2>&1 &
@@ -56,6 +56,16 @@ sleep 1; before=$(ops 100b); key "key code 51 using command down"; sleep 1; shot
 $w/mouse click $delete
 check "the folder was deleted after asking" wait_for test "$(ops 100b)" -gt "$before"
 sleep 1; shot 4e-deleted
+
+# One click brings the photos that this Mac does not have yet, and a second one brings nothing more.
+imported() { for f in $w/phone/DCIM/Camera/*; do cmp "$f" ~/Pictures/DroidFerry/*/DCIM/Camera/"$(basename "$f")" || return 1; done; }
+$w/mouse click $import
+check "Import New Photos copied the camera folder to Pictures" wait_for imported
+sleep 1; shot 4f-imported; sleep 9 # the list of copies leaves by itself, and the button is back in its place
+before=$(ops "1009|101b|95c1")
+$w/mouse click $import; sleep 4; shot 4g-nothing-new
+check "a second import copies nothing again" test "$before" = "$(ops "1009|101b|95c1")"
+sleep 8
 
 # Real drags from Finder. A drag first goes to the right, and Finder opens folders that
 # files are dragged over, so no folder has anything to its left.
@@ -100,6 +110,15 @@ sleep 0.5; shot 9c-going-on
 check "the copy went on by itself after plugging in again" long_wait diff -r $w/send/Big $w/received/Download/Big
 sleep 1; shot 9d-all-there
 check "what had arrived was not sent twice" test "$(grep -c "phone received Download/Big/a-small.txt" "$out/phone.log")" = 1
+
+# Another picture under a name that the phone folder has: DroidFerry asks, and Replace replaces.
+cp ../../src-tauri/demo/green-hills.jpg $w/send/photo.jpg; sleep 1
+$w/mouse drag 260 180 $empty; sleep 2; shot 9e-same-name-asks
+check "the file on the phone is still the old one while DroidFerry asks" cmp ../../src-tauri/demo/river-morning.jpg $w/received/Download/photo.jpg
+$w/mouse click $title; sleep 0.5; key 'keystroke "r" using command down'
+check "Replace put the new file in place of the old one" wait_for cmp $w/send/photo.jpg $w/received/Download/photo.jpg
+sleep 1; shot 9f-replaced
+check "and left no second file" test ! -e "$w/received/Download/photo (1).jpg"
 
 # And back: from the phone to a Finder window, and to the desktop.
 mkdir -p $w/inbox
@@ -153,6 +172,16 @@ echo unplugged > $w/state; sleep 5; shot 12-unplugged
 echo files > $w/state
 check "the next time it takes the phone back by itself" wait_for owner droidferry
 sleep 2; shot 13-connected-again
+# A search of the whole phone finds a photo that is two folders down.
+$w/mouse click $empty; sleep 0.5; before=$(ops 1007)
+key 'keystroke "f" using command down'; sleep 0.5; key 'keystroke "sunset"'; key "key code 36"
+searched() { test "$(ops 1007)" -ge $((before + 4)); }
+check "Return in the search box searched the folders of the whole phone" wait_for searched
+sleep 2; shot 13a-search
+$w/mouse double $first_row
+check "a double click on what was found opened it in Preview" wait_for pgrep -x Preview
+sleep 1; pkill -x Preview; $w/mouse click $empty; sleep 0.5
+key 'keystroke "f" using command down'; sleep 0.3; key 'keystroke "a" using command down'; key "key code 51"; sleep 1; $w/mouse click $empty; sleep 7
 osascript -e 'tell application "Finder" to close every window'; $w/mouse click $empty; sleep 0.5
 $w/mouse double $dcim; sleep 1; $w/mouse double $dcim; sleep 2; $w/mouse click $dcim; sleep 0.5; shot 14-camera
 touch $w/stop; pkill -x ptpcamerad

@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use droidferry_lib::demo;
-use droidferry_lib::transfer::{download, upload, Failure, Job, Wanted};
+use droidferry_lib::transfer::{download, upload, Failure, Job, SameName, Wanted, NOT_PAUSED};
 use mtp_rs::{CancelToken, MtpDevice, ObjectHandle, Storage};
 
 struct Bench {
@@ -82,6 +82,9 @@ async fn downloads_a_folder_tree_and_reports_progress() {
             cancel: &cancel,
             report: &report,
             file: &|number, count| numbers.lock().unwrap().push((number, count)),
+            paused: &NOT_PAUSED,
+            kept: &|_| {},
+            skip_hidden: false,
         },
     )
     .await
@@ -121,8 +124,11 @@ async fn uploads_a_folder_tree() {
         cancel: &cancel,
         report: &quiet,
         file: &|_, _| {},
+        paused: &NOT_PAUSED,
+        kept: &|_| {},
+        skip_hidden: false,
     };
-    let made = upload(&b.storage, ObjectHandle::ROOT, &[src], &job)
+    let made = upload(&b.storage, ObjectHandle::ROOT, &[src], SameName::Both, &job)
         .await
         .unwrap();
     assert_eq!((made.made.len(), made.copied, made.skipped), (1, 3, 0));
@@ -141,6 +147,9 @@ async fn nothing_is_ever_overwritten() {
         cancel: &cancel,
         report: &quiet,
         file: &|_, _| {},
+        paused: &NOT_PAUSED,
+        kept: &|_| {},
+        skip_hidden: false,
     };
 
     let note = find(&b.storage, "note.txt").await;
@@ -154,9 +163,15 @@ async fn nothing_is_ever_overwritten() {
     );
     std::fs::remove_file(b.pc.path().join("Note (1).txt")).unwrap();
 
-    upload(&b.storage, ObjectHandle::ROOT, &[local], &job)
-        .await
-        .unwrap();
+    upload(
+        &b.storage,
+        ObjectHandle::ROOT,
+        &[local],
+        SameName::Both,
+        &job,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         std::fs::read_to_string(b.phone.path().join("note.txt")).unwrap(),
         "phone"
@@ -184,6 +199,9 @@ async fn a_cancelled_copy_leaves_nothing_behind() {
             cancel: &cancel,
             report: &report,
             file: &|_, _| {},
+            paused: &NOT_PAUSED,
+            kept: &|_| {},
+            skip_hidden: false,
         },
     )
     .await;
@@ -202,10 +220,14 @@ async fn a_cancelled_copy_leaves_nothing_behind() {
         &b.storage,
         ObjectHandle::ROOT,
         &[local],
+        SameName::Both,
         &Job {
             cancel: &cancel,
             report: &report,
             file: &|_, _| {},
+            paused: &NOT_PAUSED,
+            kept: &|_| {},
+            skip_hidden: false,
         },
     )
     .await;
@@ -239,6 +261,9 @@ async fn downloads_keep_the_modification_date() {
             cancel: &cancel,
             report: &quiet,
             file: &|_, _| {},
+            paused: &NOT_PAUSED,
+            kept: &|_| {},
+            skip_hidden: false,
         },
     )
     .await
@@ -282,6 +307,9 @@ async fn copying_again_only_copies_what_is_missing() {
         cancel: &cancel,
         report: &quiet,
         file: &|_, _| {},
+        paused: &NOT_PAUSED,
+        kept: &|_| {},
+        skip_hidden: false,
     };
     let trip = find(&b.storage, "Trip").await;
     let local = b.pc.path().join("Trip");
@@ -315,9 +343,15 @@ async fn copying_again_only_copies_what_is_missing() {
     std::fs::write(local.join("new.txt"), "new").unwrap();
     std::fs::create_dir(local.join("More")).unwrap();
     std::fs::write(local.join("More/d.txt"), "d").unwrap();
-    let up = upload(&b.storage, ObjectHandle::ROOT, &[local], &job)
-        .await
-        .unwrap();
+    let up = upload(
+        &b.storage,
+        ObjectHandle::ROOT,
+        &[local],
+        SameName::Both,
+        &job,
+    )
+    .await
+    .unwrap();
     // a.txt, b.txt and the phone's own c.txt (now "c (1).txt") are there.
     assert_eq!((up.copied, up.skipped, up.made.len()), (4, 2, 1));
     assert_eq!(listing(b.phone.path()), ["Trip"]);
@@ -344,12 +378,171 @@ async fn one_bad_file_does_not_stop_the_others() {
         cancel: &cancel,
         report: &quiet,
         file: &|_, _| {},
+        paused: &NOT_PAUSED,
+        kept: &|_| {},
+        skip_hidden: false,
     };
     let paths = [b.pc.path().join("missing.txt"), good];
-    let out = upload(&b.storage, ObjectHandle::ROOT, &paths, &job)
+    let out = upload(&b.storage, ObjectHandle::ROOT, &paths, SameName::Both, &job)
         .await
         .unwrap();
     assert_eq!((out.copied, out.failed.len()), (1, 1));
     assert_eq!(out.failed[0].0, "missing.txt");
     assert_eq!(listing(b.phone.path()), ["good.txt"]);
+}
+
+fn plain<'a>(cancel: &'a CancelToken) -> Job<'a> {
+    Job {
+        cancel,
+        report: &quiet,
+        file: &|_, _| {},
+        paused: &NOT_PAUSED,
+        kept: &|_| {},
+        skip_hidden: false,
+    }
+}
+
+#[tokio::test]
+async fn a_download_goes_on_from_the_half_that_is_there() {
+    let big = bytes(3 << 20);
+    let b = bench(|p| std::fs::write(p.join("film.bin"), &big).unwrap()).await;
+    let film = find(&b.storage, "film.bin").await;
+    let local = b.pc.path().join("film.bin");
+    // What an earlier try left: the first part of the file, under the name
+    // that such halves get.
+    let part =
+        b.pc.path()
+            .join(format!("film.bin.{}.droidferry-part", big.len()));
+    std::fs::write(&part, &big[..1_000_000]).unwrap();
+    let cancel = CancelToken::new();
+    let seen = Mutex::new(Vec::new());
+    let report = |_: &str, done, _| seen.lock().unwrap().push(done);
+    let job = Job {
+        report: &report,
+        ..plain(&cancel)
+    };
+    let out = download(&b.storage, &[want(film, &local)], &job)
+        .await
+        .unwrap();
+    assert_eq!(out.copied, 1);
+    assert_eq!(std::fs::read(&local).unwrap(), big);
+    assert_eq!(listing(b.pc.path()), ["film.bin"]);
+    // It began where the half ended, not at the start.
+    assert_eq!(seen.lock().unwrap().first(), Some(&1_000_000));
+}
+
+#[tokio::test]
+async fn a_paused_download_keeps_its_half_and_a_cancelled_one_does_not() {
+    let big = bytes(8 << 20);
+    let b = bench(|p| std::fs::write(p.join("film.bin"), &big).unwrap()).await;
+    let film = find(&b.storage, "film.bin").await;
+    let local = b.pc.path().join("film.bin");
+    for pause in [true, false] {
+        let cancel = CancelToken::new();
+        let paused = std::sync::atomic::AtomicBool::new(pause);
+        // Stop as soon as something has arrived.
+        let report = |_: &str, done, _| {
+            if done > 0 {
+                cancel.cancel();
+            }
+        };
+        let kept = Mutex::new(Vec::new());
+        let keep = |part: &Path| kept.lock().unwrap().push(part.to_owned());
+        let job = Job {
+            report: &report,
+            paused: &paused,
+            kept: &keep,
+            ..plain(&cancel)
+        };
+        let result = download(&b.storage, &[want(film, &local)], &job).await;
+        assert!(matches!(result, Err(Failure::Cancelled)));
+        assert!(!local.exists());
+        assert_eq!(kept.lock().unwrap().len(), usize::from(pause));
+        assert_eq!(listing(b.pc.path()).len(), usize::from(pause));
+        if pause {
+            // And the next try makes the file whole.
+            let cancel = CancelToken::new();
+            let out = download(&b.storage, &[want(film, &local)], &plain(&cancel))
+                .await
+                .unwrap();
+            assert_eq!(out.copied, 1);
+            assert_eq!(std::fs::read(&local).unwrap(), big);
+            std::fs::remove_file(&local).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_file_can_replace_one_of_its_name_or_be_left_out() {
+    let b = bench(|p| {
+        std::fs::write(p.join("note.txt"), "old").unwrap();
+        std::fs::create_dir(p.join("Docs")).unwrap();
+        std::fs::write(p.join("Docs/note.txt"), "old inside").unwrap();
+    })
+    .await;
+    let note = b.pc.path().join("note.txt");
+    std::fs::write(&note, "new and longer").unwrap();
+    let docs = b.pc.path().join("Docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("note.txt"), "new and longer inside").unwrap();
+    let cancel = CancelToken::new();
+    let job = plain(&cancel);
+    let on_phone = |name: &str| std::fs::read_to_string(b.phone.path().join(name)).unwrap();
+    let paths = [note, docs];
+
+    let skip = upload(&b.storage, ObjectHandle::ROOT, &paths, SameName::Skip, &job)
+        .await
+        .unwrap();
+    // Only the dropped file itself is left out; what is in a folder is kept
+    // next to the file that is there.
+    assert_eq!((skip.copied, skip.skipped), (1, 1));
+    assert_eq!(on_phone("note.txt"), "old");
+    assert_eq!(
+        listing(&b.phone.path().join("Docs")),
+        ["note (1).txt", "note.txt"]
+    );
+
+    let replace = upload(
+        &b.storage,
+        ObjectHandle::ROOT,
+        &paths[..1],
+        SameName::Replace,
+        &job,
+    )
+    .await
+    .unwrap();
+    assert_eq!((replace.copied, replace.skipped), (1, 0));
+    assert_eq!(on_phone("note.txt"), "new and longer");
+    assert_eq!(listing(b.phone.path()), ["Docs", "note.txt"]);
+}
+
+#[tokio::test]
+async fn an_import_leaves_out_what_the_phone_hides() {
+    let b = bench(|p| {
+        std::fs::create_dir_all(p.join("DCIM/Camera")).unwrap();
+        std::fs::create_dir_all(p.join("DCIM/.thumbnails")).unwrap();
+        std::fs::write(p.join("DCIM/Camera/a.jpg"), "a").unwrap();
+        std::fs::write(p.join("DCIM/Camera/.nomedia"), "").unwrap();
+        std::fs::write(p.join("DCIM/.thumbnails/1.jpg"), "t").unwrap();
+    })
+    .await;
+    let dcim = find(&b.storage, "DCIM").await;
+    let local = b.pc.path().join("DCIM");
+    let cancel = CancelToken::new();
+    let job = Job {
+        skip_hidden: true,
+        ..plain(&cancel)
+    };
+    let first = download(&b.storage, &[want(dcim, &local)], &job)
+        .await
+        .unwrap();
+    assert_eq!(first.copied, 1);
+    assert_eq!(listing(&local), ["Camera"]);
+    assert_eq!(listing(&local.join("Camera")), ["a.jpg"]);
+    // A new photo on the phone: the next import brings only that one.
+    std::fs::write(b.phone.path().join("DCIM/Camera/b.jpg"), "b").unwrap();
+    let second = download(&b.storage, &[want(dcim, &local)], &job)
+        .await
+        .unwrap();
+    assert_eq!((second.copied, second.skipped), (1, 1));
 }

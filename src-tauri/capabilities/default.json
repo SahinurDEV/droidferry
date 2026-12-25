@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window may only listen to window events and be moved by its toolbar; file access goes through DroidFerry's own commands.",
+  "description": "The main window may only listen to window events, be moved by its toolbar, show progress on the Dock icon and send a notification; file access goes through DroidFerry's own commands.",
   "windows": ["main"],
-  "permissions": ["core:event:default", "core:webview:default", "core:window:default", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+  "permissions": ["core:event:default", "core:webview:default", "core:window:default", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize", "core:window:allow-set-progress-bar", "core:window:allow-request-user-attention", "core:app:allow-version", "notification:default"]
 }

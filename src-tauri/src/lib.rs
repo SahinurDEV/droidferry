@@ -10,8 +10,8 @@ pub mod transfer;
 pub mod usb;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 use tauri::{AppHandle, State};
 
-use transfer::{Failure, Job};
+use transfer::{Failure, Job, SameName};
 
 /// Without a ready-made thumbnail, only pictures this small are read whole.
 const MAX_THUMB_FALLBACK: u64 = 2 << 20;
@@ -39,7 +39,10 @@ struct App {
     storages: Mutex<Vec<Arc<Storage>>>,
     /// How long the last connecting and the last listing took, for the report.
     times: Mutex<Vec<String>>,
-    transfers: Mutex<HashMap<String, CancelToken>>,
+    transfers: Mutex<HashMap<String, Arc<Running>>>,
+    /// Half-received files that a paused or broken-off copy left to go on
+    /// from, by transfer. They are removed when the copy is given up.
+    parts: Mutex<HashMap<String, Vec<PathBuf>>>,
 }
 
 /// `code` lets the window offer help; `message` is shown as it is.
@@ -138,6 +141,26 @@ impl App {
     fn forget_phone(&self) {
         self.storages.lock().unwrap().clear();
         self.phone.lock().unwrap().take();
+    }
+
+    fn keep_part(&self, transfer: &str, part: &Path) {
+        let mut parts = self.parts.lock().unwrap();
+        let kept = parts.entry(transfer.to_owned()).or_default();
+        if !kept.iter().any(|p| p == part) {
+            kept.push(part.to_owned());
+        }
+    }
+
+    /// Remove the halves of one transfer, or of all of them.
+    fn drop_parts(&self, transfer: Option<&str>) {
+        let mut parts = self.parts.lock().unwrap();
+        let gone: Vec<PathBuf> = match transfer {
+            Some(id) => parts.remove(id).unwrap_or_default(),
+            None => parts.drain().flat_map(|(_, kept)| kept).collect(),
+        };
+        for part in gone {
+            let _ = std::fs::remove_file(part);
+        }
     }
 
     fn note_time(&self, what: &str, line: String) {
@@ -295,8 +318,8 @@ async fn describe(device: &MtpDevice) -> Answer<(PhoneView, Vec<Storage>)> {
 
 #[tauri::command]
 fn disconnect(app: State<'_, App>) {
-    for cancel in app.transfers.lock().unwrap().values() {
-        cancel.cancel();
+    for running in app.transfers.lock().unwrap().values() {
+        running.cancel.cancel();
     }
     app.forget_phone();
 }
@@ -545,21 +568,36 @@ impl Reporter {
     }
 }
 
+/// A transfer that runs now.
+#[derive(Default)]
+struct Running {
+    cancel: CancelToken,
+    /// It was stopped to be gone on with later.
+    paused: AtomicBool,
+}
+
 /// Registers a transfer for `cancel_transfer`, and forgets it when dropped.
 struct Registered<'a> {
     app: &'a App,
     id: String,
+    state: Arc<Running>,
     cancel: CancelToken,
 }
 
 impl<'a> Registered<'a> {
     fn new(app: &'a App, id: String) -> Self {
-        let cancel = CancelToken::new();
+        let state = Arc::new(Running::default());
+        let cancel = state.cancel.clone();
         app.transfers
             .lock()
             .unwrap()
-            .insert(id.clone(), cancel.clone());
-        Self { app, id, cancel }
+            .insert(id.clone(), Arc::clone(&state));
+        Self {
+            app,
+            id,
+            state,
+            cancel,
+        }
     }
 }
 
@@ -612,6 +650,9 @@ struct Copied {
     skipped: u64,
     failed: Vec<FailedFile>,
     made: Vec<String>,
+    /// The folder on this computer that the files went to, when the window
+    /// did not choose it.
+    place: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -631,6 +672,7 @@ impl From<transfer::Outcome> for Copied {
             skipped: out.skipped,
             failed: failed.collect(),
             made: out.made.iter().map(|h| h.0.to_string()).collect(),
+            place: None,
         }
     }
 }
@@ -663,8 +705,13 @@ async fn copy_to_computer(
             cancel: &running.cancel,
             report: &|file, done, total| reporter.bytes(file, done, total),
             file: &|number, count| reporter.file(number, count),
+            paused: &running.state.paused,
+            kept: &|part| app.keep_part(&running.id, part),
+            skip_hidden: false,
         };
-        Ok(transfer::download(&storage, &wanted, &job).await?.into())
+        let out = transfer::download(&storage, &wanted, &job).await?;
+        app.drop_parts(Some(&running.id));
+        Ok(out.into())
     };
     let result: Answer<Copied> = copy.await;
     let promises = files.into_iter().map(|f| f.promise).collect();
@@ -692,6 +739,7 @@ async fn copy_to_phone(
     storage: String,
     folder: String,
     paths: Vec<PathBuf>,
+    same_name: Option<SameName>,
     progress: Channel<Progress>,
 ) -> Answer<Copied> {
     let running = Registered::new(&app, transfer);
@@ -702,10 +750,192 @@ async fn copy_to_phone(
         cancel: &running.cancel,
         report: &|file, done, total| reporter.bytes(file, done, total),
         file: &|number, count| reporter.file(number, count),
+        paused: &running.state.paused,
+        kept: &|_| {},
+        skip_hidden: false,
     };
-    Ok(transfer::upload(&storage, folder, &paths, &job)
+    let same_name = same_name.unwrap_or_default();
+    Ok(transfer::upload(&storage, folder, &paths, same_name, &job)
         .await?
         .into())
+}
+
+/// What the window must know about dropped files before it copies them.
+#[derive(Serialize)]
+struct LocalItem {
+    name: String,
+    folder: bool,
+    size: u64,
+}
+
+#[tauri::command]
+async fn local_items(paths: Vec<PathBuf>) -> Vec<LocalItem> {
+    let read = move || {
+        let items = paths.iter().filter_map(|path| {
+            let meta = std::fs::metadata(path).ok()?;
+            Some(LocalItem {
+                name: names::safe_local_name(&path.file_name()?.to_string_lossy()),
+                folder: meta.is_dir(),
+                size: meta.len(),
+            })
+        });
+        items.collect()
+    };
+    tauri::async_runtime::spawn_blocking(read)
+        .await
+        .unwrap_or_default()
+}
+
+/// Copy a phone folder (the camera folder) to the Pictures folder of this
+/// computer. What is already there is left alone, so every time only what is
+/// new on the phone is copied.
+#[tauri::command]
+async fn import_photos(
+    app: State<'_, App>,
+    transfer: String,
+    storage: String,
+    folder: String,
+    progress: Channel<Progress>,
+) -> Answer<Copied> {
+    let running = Registered::new(&app, transfer);
+    let model = app.phone()?.device_info().model.clone();
+    let phone = app.storage(&storage).await?;
+    let handle = ObjectHandle(parse(&folder)?);
+    let info = phone.get_object_info(handle).await?;
+    let pictures = dirs::picture_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| Problem::new("local", "This computer has no Pictures folder."))?;
+    let place = pictures
+        .join("DroidFerry")
+        .join(names::safe_local_name(&model));
+    tokio::fs::create_dir_all(&place)
+        .await
+        .map_err(|e| Problem::new("local", format!("{}: {e}", place.display())))?;
+    let reporter = Reporter::new(progress);
+    let job = Job {
+        cancel: &running.cancel,
+        report: &|file, done, total| reporter.bytes(file, done, total),
+        file: &|number, count| reporter.file(number, count),
+        paused: &running.state.paused,
+        kept: &|part| app.keep_part(&running.id, part),
+        skip_hidden: true,
+    };
+    let wanted = transfer::Wanted {
+        handle,
+        path: place.join(names::safe_local_name(&info.filename)),
+        twin: None,
+    };
+    let out = transfer::download(&phone, &[wanted], &job).await?;
+    app.drop_parts(Some(&running.id));
+    Ok(Copied {
+        place: Some(place),
+        ..out.into()
+    })
+}
+
+/// Show a folder of this computer in its file manager.
+#[tauri::command]
+async fn show_folder(path: PathBuf) -> Answer<()> {
+    if !path.is_dir() {
+        return Err(Problem::new("local", "That folder is not there now."));
+    }
+    open_with_system(path.as_os_str()).await.map(|_| ())
+}
+
+/// Download the newest DroidFerry with the browser. The address is fixed.
+#[tauri::command]
+async fn get_update() -> Answer<()> {
+    let link =
+        "https://github.com/SahinurDEV/droidferry/releases/latest/download/DroidFerry-macOS.dmg";
+    open_with_system(link.as_ref()).await.map(|_| ())
+}
+
+async fn open_with_system(what: &std::ffi::OsStr) -> Answer<bool> {
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let opened = tokio::process::Command::new(program)
+        .arg(what)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .map_err(|e| Problem::new("local", e.to_string()))?;
+    Ok(opened.success())
+}
+
+/// A file or folder that a search found, and the folders that lead to it.
+#[derive(Serialize)]
+struct Hit {
+    #[serde(flatten)]
+    item: Item,
+    names: Vec<String>,
+    ids: Vec<String>,
+}
+
+/// No search shows more than this: a longer list is of no use to read.
+const MOST_HITS: usize = 500;
+
+/// Look through every folder of a storage for names that contain `text`.
+/// Hits are sent as they are found. Returns whether everything was looked at.
+#[tauri::command]
+async fn search_phone(
+    app: State<'_, App>,
+    transfer: String,
+    storage: String,
+    text: String,
+    found: Channel<Vec<Hit>>,
+) -> Answer<bool> {
+    let running = Registered::new(&app, transfer);
+    let phone = app.known_storage(&storage).await?;
+    let text = text.to_lowercase();
+    let mut folders = std::collections::VecDeque::from([(None, Vec::new(), Vec::new())]);
+    let mut hits = 0;
+    while let Some((folder, names, ids)) = folders.pop_front() {
+        let listed = phone
+            .list_objects_with_cancel(folder, Some(&running.cancel))
+            .await;
+        let objects = match listed.map_err(Failure::from) {
+            Ok(objects) => objects,
+            // A folder that the phone does not show is no reason to stop.
+            Err(e) if folder.is_some() && !e.stops_all() => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let mut batch = Vec::new();
+        for object in objects {
+            if object.filename.starts_with('.') {
+                continue;
+            }
+            if object.is_folder() {
+                let mut names = names.clone();
+                let mut ids = ids.clone();
+                names.push(object.filename.clone());
+                ids.push(object.handle.0.to_string());
+                folders.push_back((Some(object.handle), names, ids));
+            }
+            if object.filename.to_lowercase().contains(&text) {
+                batch.push(Hit {
+                    item: phone_item(object),
+                    names: names.clone(),
+                    ids: ids.clone(),
+                });
+            }
+        }
+        batch.truncate(MOST_HITS - hits);
+        hits += batch.len();
+        if !batch.is_empty() {
+            let _ = found.send(batch);
+        }
+        if hits >= MOST_HITS {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Where files that are opened straight from the phone are kept meanwhile.
@@ -755,6 +985,9 @@ async fn open_from_phone(
             cancel: &running.cancel,
             report: &|file, done, total| reporter.bytes(file, done, total),
             file: &|number, count| reporter.file(number, count),
+            paused: &running.state.paused,
+            kept: &|part| app.keep_part(&running.id, part),
+            skip_hidden: false,
         };
         let wanted = transfer::Wanted {
             handle,
@@ -778,6 +1011,7 @@ async fn open_from_phone(
         skipped: 0,
         failed: Vec::new(),
         made: Vec::new(),
+        place: None,
     })
 }
 
@@ -798,22 +1032,8 @@ async fn show_on_computer(handle: AppHandle, path: &std::path::Path, look: bool)
         };
     }
     let _ = (handle, look);
-    let program = if cfg!(target_os = "macos") {
-        "/usr/bin/open"
-    } else if cfg!(windows) {
-        "explorer"
-    } else {
-        "xdg-open"
-    };
-    let opened = tokio::process::Command::new(program)
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await
-        .map_err(|e| Problem::new("local", e.to_string()))?;
-    if !opened.success() && cfg!(target_os = "macos") {
+    let opened = open_with_system(path.as_os_str()).await?;
+    if !opened && cfg!(target_os = "macos") {
         return Err(Problem::new(
             "local",
             "No app on this Mac opens this kind of file. Drag it to your Mac instead.",
@@ -846,16 +1066,28 @@ fn forget_opened() {
     let _ = std::fs::remove_dir_all(opened_dir());
 }
 
+/// Stop a transfer. With `pause` it is to be gone on with later, so a file
+/// that is half here is kept.
 #[tauri::command]
-fn cancel_transfer(app: State<'_, App>, transfer: String) {
-    if let Some(cancel) = app.transfers.lock().unwrap().get(&transfer) {
-        cancel.cancel();
+fn cancel_transfer(app: State<'_, App>, transfer: String, pause: Option<bool>) {
+    if let Some(running) = app.transfers.lock().unwrap().get(&transfer) {
+        running
+            .paused
+            .store(pause.unwrap_or(false), Ordering::Relaxed);
+        running.cancel.cancel();
     }
+}
+
+/// A copy was given up: remove the half files that it left to go on from.
+#[tauri::command]
+fn forget_transfer(app: State<'_, App>, transfer: String) {
+    app.drop_parts(Some(&transfer));
 }
 
 pub fn run() {
     forget_opened();
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             wants_demo,
@@ -875,12 +1107,20 @@ pub fn run() {
             forget_promises,
             copy_to_phone,
             cancel_transfer,
+            forget_transfer,
+            local_items,
+            import_photos,
+            show_folder,
+            get_update,
+            search_phone,
         ])
         .build(tauri::generate_context!())
         .expect("DroidFerry could not start")
-        .run(|_, event| {
+        .run(|handle, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 forget_opened();
+                // Nothing goes on from these after a quit.
+                tauri::Manager::state::<App>(handle).drop_parts(None);
             }
         });
 }

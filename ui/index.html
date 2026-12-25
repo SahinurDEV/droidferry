@@ -43,6 +43,7 @@
       </div>
     </div>
     <button class="quiet" id="help">Phone not showing up?</button>
+    <button class="update" hidden></button>
   </section>
 
   <main hidden>
@@ -55,8 +56,12 @@
       </div>
       <h2>Storage</h2>
       <div id="storages"></div>
+      <h2 id="favourites-title" hidden>Favourites</h2>
+      <nav id="favourites" aria-label="Favourite folders" hidden></nav>
       <h2>Folders</h2>
       <nav id="places" aria-label="Folders on the phone"></nav>
+      <button id="import" title="Copy the photos and videos that are not on this Mac yet to its Pictures folder" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10.5l4 4 4-4M5 18.5h14"/></svg><span>Import Photos</span></button>
+      <button class="update" hidden></button>
     </aside>
     <section id="browser">
       <div id="toolbar" data-tauri-drag-region>
@@ -69,7 +74,14 @@
         </div>
         <button id="new" aria-label="New folder" title="New folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 11.5v5M9.5 14h5"/></svg></button>
         <button id="more" aria-label="Actions" title="Actions" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12h.01M12 12h.01M16 12h.01"/></svg></button>
-        <input id="filter" type="search" placeholder="Search" aria-label="Search this folder">
+        <input id="filter" type="search" placeholder="Search" aria-label="Search">
+      </div>
+      <div id="scope" hidden>
+        <span>Search:</span>
+        <div class="pair" role="group" aria-label="Where to search">
+          <button id="scope-here"></button>
+          <button id="scope-all">Whole Phone</button>
+        </div>
       </div>
       <div id="files" role="listbox" aria-multiselectable="true" aria-label="Files on the phone" tabindex="0"></div>
       <div id="pathbar">
@@ -95,7 +107,7 @@
   <dialog id="ask">
     <form method="dialog">
       <h2></h2><p></p>
-      <menu><button value="no" type="button">Cancel</button><button value="yes" class="main"></button></menu>
+      <menu><button value="no" type="button">Cancel</button><button value="other" type="button" hidden></button><button value="yes" class="main"></button></menu>
     </form>
   </dialog>
   <dialog id="trouble">

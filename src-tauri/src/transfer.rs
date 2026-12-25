@@ -6,6 +6,7 @@ use std::future::Future;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use mtp_rs::{
@@ -48,6 +49,27 @@ pub struct Job<'a> {
     pub report: &'a (dyn Fn(&str, u64, u64) + Send + Sync),
     /// (number of the file that starts now, files to copy in all)
     pub file: &'a (dyn Fn(u64, u64) + Send + Sync),
+    /// Set when the copy is only paused and not given up.
+    pub paused: &'a AtomicBool,
+    /// Told about every half-received file that is kept to go on from.
+    pub kept: &'a (dyn Fn(&Path) + Send + Sync),
+    /// Leave out what the phone hides: names that begin with a dot.
+    pub skip_hidden: bool,
+}
+
+/// For a copy that is never paused.
+pub static NOT_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// What to do with a dropped file when the phone folder has another file of
+/// that name. A file of the same size is always taken for the same file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SameName {
+    /// Keep both: the new one gets a number after its name.
+    #[default]
+    Both,
+    Replace,
+    Skip,
 }
 
 impl Job<'_> {
@@ -108,7 +130,7 @@ pub struct Outcome {
 
 impl Failure {
     /// Whether the whole copy must stop, and not only one file.
-    fn stops_all(&self) -> bool {
+    pub(crate) fn stops_all(&self) -> bool {
         match self {
             Failure::Cancelled => true,
             Failure::Local(_) => false,
@@ -229,6 +251,9 @@ pub async fn download(
             .list_objects_with_cancel(Some(folder), Some(job.cancel))
             .await?
         {
+            if job.skip_hidden && object.filename.starts_with('.') {
+                continue;
+            }
             let name = safe_local_name(&object.filename);
             // Taking it out of `there` means that only one phone object can
             // match what is already in the folder.
@@ -281,7 +306,11 @@ async fn download_file(
     job: &Job<'_>,
 ) -> Result<u64, Failure> {
     // Write under a temporary name: a file with its real name is always whole.
-    let part = file.path.with_file_name(format!("{name}.droidferry-part"));
+    // The size is in that name, so that only a half of this very file is
+    // ever gone on from.
+    let part = file
+        .path
+        .with_file_name(format!("{name}.{}.droidferry-part", file.size));
     let result = write_part(storage, file, name, &part, done, total, job).await;
     let result = match result {
         // Someone may have created the real name while we were copying.
@@ -294,8 +323,20 @@ async fn download_file(
             .map_err(local(&file.path)),
         Err(e) => Err(e),
     };
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(&part).await;
+    if let Err(e) = &result {
+        // A pause, or a phone that went away: the half that is there is kept,
+        // and the next try goes on from it.
+        let keep = match e {
+            Failure::Cancelled => job.paused.load(Ordering::Relaxed),
+            Failure::Phone(_) => e.stops_all(),
+            Failure::Local(_) => false,
+        };
+        let has = tokio::fs::metadata(&part).await.map_or(0, |m| m.len());
+        if keep && has > 0 {
+            (job.kept)(&part);
+        } else {
+            let _ = tokio::fs::remove_file(&part).await;
+        }
     }
     result
 }
@@ -309,10 +350,28 @@ async fn write_part(
     total: u64,
     job: &Job<'_>,
 ) -> Result<u64, Failure> {
-    let mut out = tokio::fs::File::create(part).await.map_err(local(part))?;
-    let mut body = storage.download(file.handle, ByteRange::Full).await?;
-    let mut received = 0u64;
-    (job.report)(name, done, total);
+    // Go on from a half that an earlier try left, if the phone can do that.
+    let have = tokio::fs::metadata(part).await.map_or(0, |m| m.len());
+    let rest = if have > 0 && have < file.size {
+        storage
+            .download(file.handle, ByteRange::From(have))
+            .await
+            .ok()
+    } else {
+        None
+    };
+    let (mut out, mut body, mut received) = match rest {
+        Some(body) => {
+            let out = tokio::fs::OpenOptions::new().append(true).open(part).await;
+            (out.map_err(local(part))?, body, have)
+        }
+        None => {
+            let out = tokio::fs::File::create(part).await.map_err(local(part))?;
+            let body = storage.download(file.handle, ByteRange::Full).await?;
+            (out, body, 0)
+        }
+    };
+    (job.report)(name, done + received, total);
     while let Some(chunk) = body.next_chunk().await {
         let chunk = chunk?;
         if job.cancel.is_cancelled() {
@@ -367,16 +426,20 @@ enum Step {
         path: PathBuf,
         name: String,
         size: u64,
+        /// The phone file that this one takes the place of, and its name.
+        replaces: Option<(ObjectHandle, String)>,
     },
 }
 
 /// Copy local files and folders into a phone folder. A file that is already
 /// there with the same size is left alone, and a folder that is already there
 /// is filled up, so that a copy that was cut short can simply be made again.
+/// `same_name` is for the dropped files themselves, not for what is in folders.
 pub async fn upload(
     storage: &Storage,
     folder: ObjectHandle,
     paths: &[PathBuf],
+    same_name: SameName,
     job: &Job<'_>,
 ) -> Result<Outcome, Failure> {
     let mut out = Outcome::default();
@@ -394,7 +457,12 @@ pub async fn upload(
         }
     }
     let mut steps = Vec::new();
-    plan_upload(storage, Some(folder), nodes, job, &mut steps, &mut out).await?;
+    let plan = Plan {
+        storage,
+        job,
+        same_name,
+    };
+    plan_upload(plan, Some(folder), nodes, &mut steps, &mut out).await?;
     let total = steps
         .iter()
         .map(|s| {
@@ -445,7 +513,12 @@ pub async fn upload(
                 stack.pop();
                 None
             }
-            Step::File { path, name, size } => {
+            Step::File {
+                path,
+                name,
+                size,
+                replaces,
+            } => {
                 number += 1;
                 (job.file)(number, count);
                 let result = match parent {
@@ -456,7 +529,15 @@ pub async fn upload(
                     None => Err(Failure::Local("its folder could not be made".into())),
                 };
                 done += size;
-                out.count(&name, result)?
+                let made = out.count(&name, result)?;
+                // The old file goes only when the new one is whole on the
+                // phone. If the phone then cannot rename, both names stay.
+                if let (Some(new), Some((old, name))) = (made, replaces) {
+                    if storage.delete(old).await.is_ok() {
+                        let _ = storage.rename(new, &name).await;
+                    }
+                }
+                made
             }
         };
         if top {
@@ -493,17 +574,33 @@ fn read_tree(path: &Path, name: String) -> Result<Node, Failure> {
     Ok(Node::Folder { name, inside })
 }
 
+#[derive(Clone, Copy)]
+struct Plan<'a> {
+    storage: &'a Storage,
+    job: &'a Job<'a>,
+    same_name: SameName,
+}
+
 /// Turn local files into steps, leaving out what the phone folder already has.
 /// `folder` is `None` for a folder that is not on the phone yet.
 fn plan_upload<'a>(
-    storage: &'a Storage,
+    plan: Plan<'a>,
     folder: Option<ObjectHandle>,
     nodes: Vec<Node>,
-    job: &'a Job<'a>,
     steps: &'a mut Vec<Step>,
     out: &'a mut Outcome,
 ) -> Pin<Box<dyn Future<Output = Result<(), Failure>> + Send + 'a>> {
     Box::pin(async move {
+        let Plan {
+            storage,
+            job,
+            same_name,
+        } = plan;
+        // What is inside a dropped folder is never asked about.
+        let inner = Plan {
+            same_name: SameName::Both,
+            ..plan
+        };
         // The name in lower case, then the handle and, for a file, its size.
         let mut there = HashMap::new();
         if let Some(folder) = folder {
@@ -524,6 +621,7 @@ fn plan_upload<'a>(
             // match what is already on the phone.
             let same = there.remove(&name.to_lowercase());
             let free = unique(name, &taken);
+            let original = name.clone();
             match (node, same) {
                 (Node::File { size, .. }, Some((_, Some(on_phone))))
                     if on_phone == size || (on_phone == SIZE_UNKNOWN && size > SIZE_UNKNOWN) =>
@@ -532,21 +630,31 @@ fn plan_upload<'a>(
                 }
                 (Node::Folder { inside, .. }, Some((handle, None))) => {
                     steps.push(Step::Enter(handle));
-                    plan_upload(storage, Some(handle), inside, job, steps, out).await?;
+                    plan_upload(inner, Some(handle), inside, steps, out).await?;
                     steps.push(Step::Leave);
                 }
-                (Node::File { path, size, .. }, _) => {
+                (Node::File { .. }, Some((_, Some(_)))) if same_name == SameName::Skip => {
+                    out.skipped += 1;
+                }
+                (Node::File { path, size, .. }, same) => {
+                    let replaces = match same {
+                        Some((old, Some(_))) if same_name == SameName::Replace => {
+                            Some((old, original))
+                        }
+                        _ => None,
+                    };
                     taken.insert(free.to_lowercase());
                     steps.push(Step::File {
                         path,
                         name: free,
                         size,
+                        replaces,
                     });
                 }
                 (Node::Folder { inside, .. }, _) => {
                     taken.insert(free.to_lowercase());
                     steps.push(Step::Make(free));
-                    plan_upload(storage, None, inside, job, steps, out).await?;
+                    plan_upload(inner, None, inside, steps, out).await?;
                     steps.push(Step::Leave);
                 }
             }
